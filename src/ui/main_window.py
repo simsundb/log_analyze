@@ -138,8 +138,26 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_type_changed(self, name: str) -> None:
-        if self._engine is not None:
-            self._panel_manager.show_parser(name)
+        if self._engine is None:
+            return
+        # 当前引擎可能来自另一种日志类型的分析结果；切换类型时若数据
+        # 不匹配，提示用户重新添加对应类型的文件，避免构建错误面板崩溃。
+        current_type = self._engine_parser_name()
+        if current_type and current_type != name:
+            self.statusBar().showMessage(
+                f"当前分析的是 {current_type} 日志，请添加 {name} 日志文件后重新分析"
+            )
+            return
+        self._panel_manager.show_parser(name)
+
+    def _engine_parser_name(self) -> str | None:
+        """当前引擎对应的日志类型名（从 files 表 parser_name 推断）。"""
+        if self._engine is None:
+            return None
+        for f in self._engine.files():
+            if f.get("parser_name"):
+                return f["parser_name"]
+        return None
 
     def _on_file_selection(self, file_id: int) -> None:
         if self._engine is not None:
