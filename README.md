@@ -61,14 +61,16 @@ pyinstaller>=6.0   # 仅打包需要
 
 ```bash
 # macOS
-./build.sh                       # 产物: dist/日志分析工具.app
+./build.sh                       # 产物: dist/LogAnalyzer.app
 
 # Windows（cmd 或 PowerShell）
-build.bat                        # 产物: dist\日志分析工具\日志分析工具.exe
+build.bat                        # 产物: dist\LogAnalyzer\LogAnalyzer.exe
 
 # 或手动
 pyinstaller --clean --noconfirm log_analyze.spec
 ```
+
+> **PySide6 6.11 已知问题**：打包后可能因 `shibokensupport` 签名检查在冻结环境崩溃（`inspect.getsource` 失败）。已在 `log_analyze.spec` 通过 runtime hook（`rthook_fix_pyside6_signature.py`）修复，无需手动处理。
 
 ### 分发注意事项
 
