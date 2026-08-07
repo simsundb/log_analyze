@@ -24,9 +24,12 @@ from .panel_manager import PanelManager
 
 
 class MainWindow(QMainWindow):
+    APP_TITLE = "资源管控中心-日志分析工具V1.0"
+    APP_AUTHOR = "作者：SunZH"
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("日志分析工具")
+        self.setWindowTitle(f"{self.APP_TITLE}  {self.APP_AUTHOR}")
         self.resize(1400, 900)
 
         self._db_path: str | None = None

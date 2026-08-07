@@ -38,6 +38,56 @@ python main.py
 PySide6>=6.5.0
 openpyxl>=3.1.0
 matplotlib>=3.7.0
+pyinstaller>=6.0   # 仅打包需要
+```
+
+---
+
+## 打包与分发
+
+用 **PyInstaller** 把整个应用（含 Python 运行时 + PySide6 + matplotlib）打包成独立可执行文件，**对方无需安装任何软件**。
+
+### 产物与对方使用
+
+| 平台 | 打包产物 | 对方操作 | 对方需预装 |
+|------|---------|---------|-----------|
+| **macOS** | `dist/日志分析工具.app`（或 `.dmg`） | 双击打开 | **无** |
+| **Windows** | `dist/日志分析工具/日志分析工具.exe` | 双击运行 | **无** |
+
+> ⚠️ **交叉打包不支持**：macOS 包只能在 Mac 上打，Windows 包只能在 Windows 上打（或用 CI 分别构建）。
+
+### 打包步骤
+
+```bash
+# macOS
+./build.sh                       # 产物: dist/日志分析工具.app
+
+# Windows（cmd 或 PowerShell）
+build.bat                        # 产物: dist\日志分析工具\日志分析工具.exe
+
+# 或手动
+pyinstaller --clean --noconfirm log_analyze.spec
+```
+
+### 分发注意事项
+
+**macOS：**
+- 首次打开若提示"无法验证开发者"，**右键 → 打开**（或 `xattr -cr 日志分析工具.app` 去除隔离标记）
+- 如需消除 Gatekeeper 提示，需用 Apple 开发者证书签名（`codesign`），或公证（notarization）
+
+**Windows：**
+- 首次运行 SmartScreen 可能提示"未知发布者"：点 **更多信息 → 仍要运行**
+- 如需消除提示，需代码签名证书（如 DigiCert）签名
+
+### 打包体积说明
+- 产物约 690MB（PySide6 + matplotlib 完整运行库），属正常范围
+- 可通过 UPX 压缩部分库减小体积（spec 已启用 upx）
+
+### 开发期快速分发（给同事调试）
+如果对方有 Python 环境，也可直接发源码 + `requirements.txt`：
+```bash
+pip install -r requirements.txt
+python main.py
 ```
 
 ---
@@ -56,6 +106,9 @@ matplotlib>=3.7.0
    - **接口统计**：热点接口、最慢接口、双击接口查看其 SQL 明细
    - **错误分析**：错误类型分布、错误分组、双击查看完整堆栈
    - **大结果集**：超过阈值的大结果集查询列表
+   - **长内容查看**：明细表格中悬停单元格显示完整内容（tooltip）；双击任意行弹出详情对话框，完整展示该行所有列（可滚动、可复制）
+   - **报告标题**：窗口标题与导出报告均标注「资源管控中心-日志分析工具V1.0 · 作者：SunZH」
+   - **慢 SQL 完整内容**：导出报告中前 10 条慢 SQL 展示完整 SQL 语句（可展开/复制），其余截断
 8. **导出报告**：
    - **导出当前文件报告**：把当前文件的完整分析报告（HTML 含图表）打包为独立 `.zip`
    - **导出所有文件报告**：两层压缩包——外层 `.zip` 内含每个文件一个独立 `.zip`（每个文件报告独立打包）

@@ -10,7 +10,7 @@ from .ui.main_window import MainWindow
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("日志分析工具")
+    app.setApplicationName("资源管控中心-日志分析工具V1.0")
     app.setOrganizationName("hy")
 
     app.setStyleSheet(

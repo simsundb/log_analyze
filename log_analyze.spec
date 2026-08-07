@@ -1,0 +1,88 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller spec for the log analysis tool.
+
+Build:
+    pyinstaller --clean log_analyze.spec
+
+Output:
+    macOS : dist/日志分析工具.app
+    Windows: dist/日志分析工具/日志分析工具.exe
+"""
+import sys
+
+# ---------------- build config ----------------
+APP_NAME = "日志分析工具"
+ENTRY = "main.py"
+
+# collect PySide6 & matplotlib data/bins/deps (Qt plugins, fonts, etc.)
+from PyInstaller.utils.hooks import collect_all
+
+pyside_datas, pyside_bins, pyside_hidden = collect_all("PySide6")
+mpl_datas, mpl_bins, mpl_hidden = collect_all("matplotlib")
+datas = pyside_datas + mpl_datas
+binaries = pyside_bins + mpl_bins
+hiddenimports = pyside_hidden + mpl_hidden + [
+    # ensure our dynamic-registry packages are included
+    "src.parsers.hycommon_parser",
+    "src.ui.panels.hycommon.hycommon_panel",
+]
+
+block_cipher = None
+
+a = Analysis(
+    [ENTRY],
+    pathex=[],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name=APP_NAME,
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    console=False,          # GUI app, no console window
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name=APP_NAME,
+)
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name=APP_NAME + ".app",
+        icon=None,          # set a .icns here if you add one
+        bundle_identifier="com.hy.loganalyze",
+        info_plist={
+            "NSHighResolutionCapable": True,
+            "CFBundleShortVersionString": "1.0.0",
+        },
+    )

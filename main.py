@@ -4,8 +4,13 @@
 Usage:
     python main.py
 """
+import multiprocessing
 import os
 import sys
+
+# Required for PyInstaller-frozen apps on Windows/macOS: lets spawned
+# (multiprocessing) workers boot correctly without re-running the GUI.
+multiprocessing.freeze_support()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 

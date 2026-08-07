@@ -24,15 +24,12 @@ class ParserRegistry:
 
     @classmethod
     def all(cls) -> list[type[BaseParser]]:
-        # Lazy import of built-in parser modules so a plain registry import
-        # never drags in parser dependencies.
+        # Import built-in parser packages so they register (statically visible
+        # to PyInstaller via the package __init__).
         try:
-            import_module("src.parsers.hycommon_parser")  # noqa: F401
+            import_module(".hycommon_parser", package=__package__)
         except ImportError:
-            try:
-                import_module("parsers.hycommon_parser")  # noqa: F401
-            except ImportError:
-                pass
+            pass
         return list(cls._parsers)
 
     @classmethod

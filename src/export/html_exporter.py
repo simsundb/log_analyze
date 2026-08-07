@@ -130,10 +130,25 @@ class HtmlExporter:
     .chart {{ margin: 8px 0; }}
     .chart img {{ max-width: 100%; border: 1px solid #e0e3e8; border-radius: 4px; }}
     .empty {{ color: #999; font-size: 13px; padding: 8px; }}
+    .sqlfull {{ max-width: 640px; }}
+    .sqlhead {{ color: #4c72b0; font-size: 11px; font-weight: 600;
+                margin-bottom: 2px; }}
+    .sqlpre {{ background: #f6f8fa; border: 1px solid #e0e3e8; border-radius: 4px;
+               padding: 8px; font-family: Menlo, Consolas, monospace;
+               font-size: 10.5px; white-space: pre-wrap; word-break: break-all;
+               max-height: 220px; overflow: auto; margin: 0; }}
+    .titlebar {{ display: flex; justify-content: space-between; align-items: baseline;
+                 border-bottom: 2px solid #4c72b0; padding-bottom: 8px; }}
+    .titlebar h1 {{ border: none; padding: 0; margin: 0; }}
+    .titlebar .author {{ color: #6b7078; font-size: 13px; }}
 </style>
 </head>
 <body><div class="wrap">
-    <h1>日志分析报告</h1>
+    <div class="titlebar">
+        <h1>资源管控中心-日志分析工具V1.0</h1>
+        <span class="author">作者：SunZH</span>
+    </div>
+    <h2 style="border:none;color:#2b3a55;font-size:15px;margin-top:8px;">日志分析报告</h2>
     <div class="meta">文件：{_esc(filename)} · 生成时间：{generated}</div>
     {''.join(sections)}
 </div></body></html>"""
@@ -179,12 +194,18 @@ class HtmlExporter:
         hist_html = self._chart(hist) if hist else ""
 
         slow = self._an.sql.slow_sql(limit=_MAX_ROWS)
-        slow_rows = [
-            [_fmt_ms(r["max_latency"]), _fmt_num(r["calls"]),
-             r["sql"][:160]]
-            for r in slow
-        ]
-        table = _html_table(["最大耗时", "调用次数", "SQL 语句"], slow_rows)
+        # 前 10 条慢 SQL 展示完整 SQL 内容，其余截断
+        top10 = slow[:10]
+        rest = slow[10:]
+        table = self._slow_sql_table(top10, full=True)
+        if rest:
+            rest_rows = [
+                [_fmt_ms(r["max_latency"]), _fmt_num(r["calls"]),
+                 r["sql"][:160]]
+                for r in rest
+            ]
+            table += _html_table(["最大耗时", "调用次数", "SQL 语句"],
+                                 rest_rows)
 
         details = self._an.sql.details(limit=_MAX_ROWS)
         det_rows = [
@@ -202,6 +223,30 @@ class HtmlExporter:
             f"<h3>慢 SQL Top</h3>{table}"
             f"<h3>SQL 调用明细</h3>{det_table}"
         )
+
+    def _slow_sql_table(self, rows: list[dict], full: bool = True) -> str:
+        """慢 SQL 表格。前 10 条用可展开的完整 SQL 块，其余截断。"""
+        head = "<th>最大耗时</th><th>平均耗时</th><th>调用次数</th><th>SQL 语句</th>"
+        body = ""
+        for i, r in enumerate(rows, 1):
+            sql_full = r.get("sql", "")
+            sql_disp = sql_full if full else sql_full[:160]
+            if full and len(sql_full) > 160:
+                # 折叠块：默认展开显示完整 SQL
+                sql_cell = (
+                    f'<div class="sqlfull"><div class="sqlhead">#{i} '
+                    f'(完整 {len(sql_full)} 字符，可复制)</div>'
+                    f'<pre class="sqlpre">{_esc(sql_full)}</pre></div>'
+                )
+            else:
+                sql_cell = f'<div class="sqlfull"><pre class="sqlpre">{_esc(sql_disp)}</pre></div>'
+            body += (
+                f"<tr><td>{_fmt_ms(r['max_latency'])}</td>"
+                f"<td>{_fmt_ms(r['avg_latency'])}</td>"
+                f"<td>{_fmt_num(r['calls'])}</td>"
+                f"<td>{sql_cell}</td></tr>"
+            )
+        return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
     def _service_section(self) -> str:
         s = self._an.service.summary()

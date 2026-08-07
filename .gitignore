@@ -34,3 +34,8 @@ venv/
 /ppl2-*_report.zip
 /all_reports.zip
 /ppl2-*.html
+
+# PyInstaller build artifacts
+/build/
+/dist/
+*.spec.bak

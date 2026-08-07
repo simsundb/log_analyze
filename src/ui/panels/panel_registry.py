@@ -20,14 +20,17 @@ def register_panel(parser_name: str):
 
 
 def _ensure_loaded() -> None:
-    """Lazy-import built-in panel modules so registration happens on demand."""
+    """Import built-in panel packages so registration happens on demand.
+
+    The packages' __init__ imports the concrete panel modules (statically
+    visible to PyInstaller), which register themselves via @register_panel.
+    """
     if _panels:
         return
-    for mod in ("hycommon.hycommon_panel",):
-        try:
-            import_module(f".{mod}", package=__package__)
-        except ImportError:
-            pass
+    try:
+        import_module(".hycommon", package=__package__)
+    except ImportError:
+        pass
 
 
 def panel_for(parser_name: str) -> Optional[Type[BasePanel]]:
