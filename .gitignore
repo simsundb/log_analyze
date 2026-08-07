@@ -40,3 +40,8 @@ venv/
 /dist/
 *.spec.bak
 assets/AppIcon.iconset/
+
+# Windows packaging bundle (source copy for cross-build)
+/log_analyze_winbuild/
+/log_analyze_winbuild.zip
+/log_analyze_win.zip

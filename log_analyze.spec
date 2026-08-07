@@ -11,7 +11,8 @@ Output:
 import sys
 
 # ---------------- build config ----------------
-APP_NAME = "日志分析工具"
+# 可执行文件名用 ASCII，避免 Windows 中文路径/GBK 编码问题；界面标题仍是中文
+APP_NAME = "LogAnalyzer"
 ENTRY = "main.py"
 
 # collect PySide6 & matplotlib data/bins/deps (Qt plugins, fonts, etc.)

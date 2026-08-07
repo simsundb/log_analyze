@@ -6,8 +6,8 @@
 #          pyinstaller --clean --noconfirm log_analyze.spec
 #
 # 产物:
-#   macOS  -> dist/日志分析工具.app
-#   Windows-> dist/日志分析工具/日志分析工具.exe
+#   macOS  -> dist/LogAnalyzer.app
+#   Windows-> dist/LogAnalyzer/LogAnalyzer.exe
 #
 # 注意: 交叉打包不受支持——macOS 包只能在 macOS 上打，Windows 包只能在 Windows 上打。
 set -e
@@ -29,18 +29,18 @@ echo "==> PyInstaller 打包"
 
 echo ""
 echo "==> 完成"
-if [ -d "dist/日志分析工具.app" ]; then
-    echo "macOS 产物: dist/日志分析工具.app"
-    echo "分发前建议: xattr -cr dist/日志分析工具.app   (去除隔离标记, 对方双击即可打开)"
+if [ -d "dist/LogAnalyzer.app" ]; then
+    echo "macOS 产物: dist/LogAnalyzer.app"
+    echo "分发前建议: xattr -cr dist/LogAnalyzer.app   (去除隔离标记, 对方双击即可打开)"
     # 可选: 生成 dmg 安装镜像
     if command -v hdiutil >/dev/null 2>&1; then
         echo ""
         echo "==> 生成 DMG 安装镜像"
         rm -f "dist/log_analyze.dmg"
-        hdiutil create -volname "log_analyze" -srcfolder "dist/日志分析工具.app" \
+        hdiutil create -volname "log_analyze" -srcfolder "dist/LogAnalyzer.app" \
             -ov -format UDZO "dist/log_analyze.dmg" >/dev/null
         echo "DMG 产物: dist/log_analyze.dmg"
     fi
-elif [ -d "dist/日志分析工具" ]; then
-    echo "Windows 产物: dist/日志分析工具/"
+elif [ -d "dist/LogAnalyzer" ]; then
+    echo "Windows 产物: dist/LogAnalyzer/"
 fi

@@ -29,7 +29,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"{self.APP_TITLE}  {self.APP_AUTHOR}")
+        self.setWindowTitle(f"{self.APP_TITLE}")
         self.resize(1400, 900)
 
         self._db_path: str | None = None
