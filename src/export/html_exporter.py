@@ -43,9 +43,18 @@ def _chart_to_png(fig) -> str:
     return f"data:image/png;base64,{data}"
 
 
-def _html_table(headers: list[str], rows: list[list[Any]],
-                max_rows: int = _MAX_ROWS) -> str:
-    """Render a data table as HTML; truncate and note overflow."""
+def _html_table(
+    headers: list[str],
+    rows: list[list[Any]],
+    max_rows: int = _MAX_ROWS,
+    col_classes: list[str] | None = None,
+) -> str:
+    """Render a data table as HTML; truncate and note overflow.
+
+    ``col_classes`` maps each column to a CSS class controlling its width
+    (e.g. "w-col-param", "w-col-sql"), so narrow/long columns keep a stable
+    proportion instead of auto-sizing to content.
+    """
     shown = rows[:max_rows]
     overflow = len(rows) - len(shown)
     head = "".join(f"<th>{h}</th>" for h in headers)
@@ -57,7 +66,16 @@ def _html_table(headers: list[str], rows: list[list[Any]],
         f'<p class="note">… 还有 {overflow} 行未显示</p>'
         if overflow > 0 else ""
     )
-    return f'<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{note}'
+    if col_classes:
+        colgroup = "<colgroup>" + "".join(
+            f'<col class="{c}">' for c in col_classes
+        ) + "</colgroup>"
+    else:
+        colgroup = ""
+    return (
+        f"<table>{colgroup}<thead><tr>{head}</tr></thead>"
+        f"<tbody>{body}</tbody></table>{note}"
+    )
 
 
 def _esc(s: str) -> str:
@@ -120,12 +138,23 @@ class HtmlExporter:
     .card-value {{ font-size: 18px; font-weight: 600; color: #1c232c; margin-top: 4px; }}
     table {{ width: 100%; border-collapse: collapse; background: #fff;
              font-size: 12.5px; margin-top: 6px; }}
+    colgroup col {{ width: auto; }}
     th {{ background: #4c72b0; color: #fff; padding: 6px 8px; text-align: left;
           position: sticky; top: 0; }}
-    td {{ padding: 5px 8px; border-bottom: 1px solid #eef0f3; }}
+    td {{ padding: 5px 8px; border-bottom: 1px solid #eef0f3;
+          vertical-align: top; word-break: break-all; }}
     tr:nth-child(even) td {{ background: #f8fafc; }}
-    td.sql {{ font-family: Menlo, Consolas, monospace; font-size: 11px;
-              word-break: break-all; max-width: 480px; }}
+    /* 参数列：等宽字体 + 允许换行，避免挤占 SQL 列 */
+    .w-col-param {{ width: 22%; min-width: 140px; }}
+    .w-col-sql {{ width: 40%; }}
+    .w-col-url {{ width: 30%; }}
+    .w-col-func {{ width: 26%; }}
+    .w-col-time {{ width: 14%; }}
+    .w-col-num {{ width: 8%; }}
+    td.w-col-param, td.w-col-url, td.w-col-func, td.w-col-sql {{
+        font-size: 11.5px; }}
+    .param-text {{ font-family: Menlo, Consolas, monospace; font-size: 11px;
+                   word-break: break-all; }}
     .note {{ color: #999; font-size: 12px; margin: 4px 0; }}
     .chart {{ margin: 8px 0; }}
     .chart img {{ max-width: 100%; border: 1px solid #e0e3e8; border-radius: 4px; }}
@@ -216,11 +245,17 @@ class HtmlExporter:
                 dedup[key] = dict(d)
         det_rows = [
             [r["ts"], _fmt_ms(r["latency"]), _fmt_num(r["row_count"]),
-             r.get("params", ""), r["api_url"], r["call_func"]]
+             f'<span class="param-text">{_esc(r.get("params", "") or "")}</span>',
+             r["api_url"], r["call_func"]]
             for r in dedup.values()
         ]
         det_table = _html_table(
-            ["时间", "耗时", "数据量", "调用参数", "接口URL", "调用函数"], det_rows
+            ["时间", "耗时", "数据量", "调用参数", "接口URL", "调用函数"],
+            det_rows,
+            col_classes=[
+                "w-col-time", "w-col-num", "w-col-num",
+                "w-col-param", "w-col-url", "w-col-func",
+            ],
         )
 
         return (
@@ -234,6 +269,10 @@ class HtmlExporter:
         """慢 SQL 表格。前 10 条用可展开的完整 SQL 块，其余截断。"""
         head = ("<th>最大耗时</th><th>平均耗时</th><th>调用次数</th>"
                 "<th>调用参数</th><th>SQL 语句</th>")
+        colgroup = ("<colgroup>"
+                    "<col class='w-col-num'><col class='w-col-num'>"
+                    "<col class='w-col-num'><col class='w-col-param'>"
+                    "<col class='w-col-sql'></colgroup>")
         body = ""
         for i, r in enumerate(rows, 1):
             sql_full = r.get("sql", "")
@@ -246,7 +285,7 @@ class HtmlExporter:
                 )
             else:
                 sql_cell = f'<div class="sqlfull"><pre class="sqlpre">{_esc(sql_disp)}</pre></div>'
-            params = _esc(r.get("sample_params", "") or "")
+            params = f'<span class="param-text">{_esc(r.get("sample_params", "") or "")}</span>'
             body += (
                 f"<tr><td>{_fmt_ms(r['max_latency'])}</td>"
                 f"<td>{_fmt_ms(r['avg_latency'])}</td>"
@@ -254,7 +293,7 @@ class HtmlExporter:
                 f"<td>{params}</td>"
                 f"<td>{sql_cell}</td></tr>"
             )
-        return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+        return f"<table>{colgroup}<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
     def _service_section(self) -> str:
         s = self._an.service.summary()
@@ -272,7 +311,9 @@ class HtmlExporter:
             for r in urls
         ]
         table = _html_table(
-            ["调用次数", "平均耗时", "最大耗时", "接口 URL"], url_rows
+            ["调用次数", "平均耗时", "最大耗时", "接口 URL"],
+            url_rows,
+            col_classes=["w-col-num", "w-col-num", "w-col-num", "w-col-url"],
         )
 
         chart_html = self._chart(
@@ -294,7 +335,11 @@ class HtmlExporter:
         by_type = self._an.error.by_type(limit=10)
         type_rows = [[_fmt_num(r["count"]), r["type"], r["sample"][:120]]
                      for r in by_type]
-        type_table = _html_table(["次数", "错误类型", "示例"], type_rows)
+        type_table = _html_table(
+            ["次数", "错误类型", "示例"],
+            type_rows,
+            col_classes=["w-col-num", "w-col-url", "w-col-sql"],
+        )
 
         chart_html = self._chart(
             [(r["type"], r["count"]) for r in by_type]
@@ -303,7 +348,11 @@ class HtmlExporter:
         groups = self._an.error.groups(limit=20)
         grp_rows = [[_fmt_num(r["stack_lines"]), r["ts"],
                      r["message"][:120]] for r in groups]
-        grp_table = _html_table(["堆栈行数", "时间", "错误消息"], grp_rows)
+        grp_table = _html_table(
+            ["堆栈行数", "时间", "错误消息"],
+            grp_rows,
+            col_classes=["w-col-num", "w-col-time", "w-col-sql"],
+        )
 
         return (
             f"<h2>错误分析</h2><div class='cards'>{cards}</div>"
@@ -321,7 +370,11 @@ class HtmlExporter:
         ])
         rows = self._an.large.details(limit=_MAX_ROWS)
         tbl_rows = [[r["ts"], r["message"][:200]] for r in rows]
-        table = _html_table(["时间", "警告消息"], tbl_rows)
+        table = _html_table(
+            ["时间", "警告消息"],
+            tbl_rows,
+            col_classes=["w-col-time", "w-col-sql"],
+        )
         return f"<h2>大结果集</h2><div class='cards'>{cards}</div>{table}"
 
     # ------------------------------------------------------------------
