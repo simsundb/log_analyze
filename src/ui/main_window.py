@@ -40,6 +40,9 @@ class MainWindow(QMainWindow):
             p.display_name for p in ParserRegistry.all()
         ] or ["HyCommon"]
 
+        # 初始在屏幕可用区域居中显示
+        self._center_on_screen()
+
         self._file_panel = FilePanel()
         self._file_panel.analyze_requested.connect(self._start_analysis)
         self._file_panel.type_changed.connect(self._on_type_changed)
@@ -71,6 +74,25 @@ class MainWindow(QMainWindow):
         self.setStatusBar(QStatusBar())
         self.statusBar().showMessage("请选择日志文件并点击「开始分析」")
         self._build_menus()
+
+    def _center_on_screen(self) -> None:
+        """将窗口初始位置移到当前屏幕可用区域（不含任务栏）的中心。
+
+        若窗口大于可用区域，则先等比收缩到区域内，避免部分窗口在屏幕外。
+        """
+        screen = self.screen()
+        if screen is None:
+            return
+        geo = screen.availableGeometry()
+        # 收缩保护：窗口不超过可用区域的 95%
+        max_w = int(geo.width() * 0.95)
+        max_h = int(geo.height() * 0.95)
+        if self.width() > max_w or self.height() > max_h:
+            self.resize(min(self.width(), max_w), min(self.height(), max_h))
+        self.move(
+            geo.x() + (geo.width() - self.width()) // 2,
+            geo.y() + (geo.height() - self.height()) // 2,
+        )
 
     # ------------------------------------------------------------------
 
