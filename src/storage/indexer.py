@@ -198,14 +198,33 @@ class Indexer:
                         (path, size, parser_name),
                     )
                     new_file_id = cur.lastrowid
+                    # 先插入 entries（error_id 暂留空），随后回填——
+                    # 各临时库的 error_id 是局部 id，直接拷入会导致跨文件串扰。
                     conn.execute(
                         "INSERT INTO entries "
                         "(file_id, line_no, ts, ts_epoch, level, thread, "
                         "logger, kind, message, raw, error_id) "
                         "SELECT ?, line_no, ts, ts_epoch, level, thread, "
-                        "logger, kind, message, raw, error_id FROM src.entries "
+                        "logger, kind, message, raw, NULL FROM src.entries "
                         "WHERE file_id = ?",
                         (new_file_id, _old_id),
+                    )
+                    # 回填 error_id：对每条 src 记录，若其 error_id 指向某
+                    # 错误头行（src 局部 id），则把主库同 file_id + 同 line_no
+                    # 的新行的 error_id 指向该错误头行在主库的新 id。
+                    conn.execute(
+                        "UPDATE entries SET error_id = ("
+                        "  SELECT ml.id FROM src.entries s "
+                        "  JOIN src.entries s_leader ON s_leader.id = s.error_id "
+                        "  JOIN entries ml ON ml.file_id = ? "
+                        "    AND ml.line_no = s_leader.line_no "
+                        "  WHERE s.file_id = ? AND s.line_no = entries.line_no "
+                        ") WHERE file_id = ? AND error_id IS NULL AND EXISTS ("
+                        "  SELECT 1 FROM src.entries s "
+                        "  WHERE s.file_id = ? AND s.line_no = entries.line_no "
+                        "    AND s.error_id IS NOT NULL"
+                        ")",
+                        (new_file_id, _old_id, new_file_id, _old_id),
                     )
                     if self._extend_table:
                         # map src entry ids to new main-db entry ids via the

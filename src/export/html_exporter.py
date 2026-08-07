@@ -197,9 +197,16 @@ class HtmlExporter:
 
     # ------------------------------------------------------------------
 
+    def _file_filter(self):
+        """概览区块的过滤条件：限定到当前导出的文件。"""
+        from ..storage.query_engine import Filters
+
+        return Filters(file_ids=[self._file_id])
+
     def _overview_section(self) -> str:
-        total = self._engine.count()
-        t0, t1 = self._engine.time_range()
+        f = self._file_filter()
+        total = self._engine.count(f)
+        t0, t1 = self._engine.time_range(f)
         t0s = datetime.fromtimestamp(t0 / 1000).strftime("%m-%d %H:%M") if t0 else "-"
         t1s = datetime.fromtimestamp(t1 / 1000).strftime("%m-%d %H:%M") if t1 else "-"
 
@@ -209,7 +216,7 @@ class HtmlExporter:
         ])
 
         chart_html = ""
-        levels = self._engine.level_counts()
+        levels = self._engine.level_counts(f)
         if levels:
             chart_html = self._chart(levels)
 
@@ -218,18 +225,38 @@ class HtmlExporter:
     # ------------------------------------------------------------------
 
     def _chart(self, data) -> str:
-        """Render (label, value) pairs into a PNG data-URI chart."""
-        from ..ui.common.chart_widget import ChartWidget
+        """Render (label, value) pairs into a PNG data-URI chart.
+
+        用 matplotlib 纯 Agg 后端离屏渲染，避免在导出线程创建 QWidget。
+        """
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
 
         labels = [str(d[0]) for d in data]
         values = [d[1] for d in data]
-        cw = ChartWidget()
+        from ..ui.common.chart_widget import PALETTE
+
+        fig, ax = plt.subplots(figsize=(6.6, 3.6), dpi=110)
         if len(labels) <= 6:
-            cw.pie(labels, values)
+            # 饼图
+            ax.pie(values, labels=labels, colors=PALETTE, autopct="%1.0f%%",
+                   startangle=90, counterclock=False,
+                   wedgeprops=dict(width=0.42, edgecolor="white", linewidth=1))
+            ax.set_title("", fontsize=10)
         else:
-            cw.bar(labels, values)
-        cw.canvas.draw()
-        return f"<img src='{_chart_to_png(cw.figure)}' alt='chart'>"
+            # 柱状图
+            ax.bar(range(len(values)), values,
+                   color=[PALETTE[i % len(PALETTE)] for i in range(len(values))],
+                   width=0.62, edgecolor="white")
+            ax.set_xticks(range(len(labels)))
+            ax.set_xticklabels(labels, rotation=30, ha="right", fontsize=8)
+            ax.set_title("", fontsize=10)
+        fig.tight_layout()
+        out = _chart_to_png(fig)
+        plt.close(fig)
+        return f"<img src='{out}' alt='chart'>"
 
 
 # ======================================================================
@@ -258,8 +285,9 @@ class HyCommonHtmlExporter(HtmlExporter):
     # ------------------------------------------------------------------
 
     def _overview_section(self) -> str:
-        total = self._engine.count()
-        t0, t1 = self._engine.time_range()
+        f = self._file_filter()
+        total = self._engine.count(f)
+        t0, t1 = self._engine.time_range(f)
         t0s = datetime.fromtimestamp(t0 / 1000).strftime("%m-%d %H:%M") if t0 else "-"
         t1s = datetime.fromtimestamp(t1 / 1000).strftime("%m-%d %H:%M") if t1 else "-"
         err = self._an.error.summary()
@@ -272,7 +300,7 @@ class HyCommonHtmlExporter(HtmlExporter):
         ])
 
         chart_html = ""
-        levels = self._engine.level_counts()
+        levels = self._engine.level_counts(f)
         if levels:
             chart_html = self._chart(levels)
 
@@ -472,8 +500,9 @@ class HyFrameworkHtmlExporter(HtmlExporter):
     # ------------------------------------------------------------------
 
     def _overview_section(self) -> str:
-        total = self._engine.count()
-        t0, t1 = self._engine.time_range()
+        f = self._file_filter()
+        total = self._engine.count(f)
+        t0, t1 = self._engine.time_range(f)
         t0s = datetime.fromtimestamp(t0 / 1000).strftime("%m-%d %H:%M") if t0 else "-"
         t1s = datetime.fromtimestamp(t1 / 1000).strftime("%m-%d %H:%M") if t1 else "-"
         svc = self._an.service.summary()
@@ -489,7 +518,7 @@ class HyFrameworkHtmlExporter(HtmlExporter):
         ])
 
         chart_html = ""
-        levels = self._engine.level_counts()
+        levels = self._engine.level_counts(f)
         if levels:
             chart_html = self._chart(levels)
 

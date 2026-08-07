@@ -195,10 +195,10 @@ class HyFrameworkParser(BaseParser):
         self._in_error = True  # 后面通常跟堆栈
 
     def _parse_json_error(self, entry: HyFrameworkEntry, msg: str) -> None:
-        # 提取第一个 { ... } 的 JSON 块（可能后面跟了额外的堆栈文本）
+        # 只解析开头的第一个 JSON 对象；对象之后可能跟额外堆栈文本。
         try:
             start = msg.index("{")
-            data = json.loads(msg[start:])
+            data, _ = json.JSONDecoder().raw_decode(msg[start:])
         except (ValueError, json.JSONDecodeError):
             entry.kind = "error"
             entry.error_head = msg[:200]

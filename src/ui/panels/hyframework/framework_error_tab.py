@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from ....analysis.hyframework import HyFrameworkAnalyzers
+from ....analysis.hyframework.framework_error import clean_noise, extract_root_cause
 from ...common.chart_widget import ChartWidget
 from ...common.detail_table_view import DetailTableView, section_label
 from ...common.stats_cards import StatsCards
@@ -67,9 +68,10 @@ class FrameworkErrorTab(QWidget):
             ("url", "URL", 520),
         ])
         self._list_table = DetailTableView([
+            ("count", "次数", 70),
             ("ts", "时间", 150),
             ("kind", "类型", 90),
-            ("req_url", "URL", 220),
+            ("req_url", "URL", 200),
             ("err_msg", "错误消息", 320),
         ])
         self._list_table.doubleClicked.connect(self._on_double)
@@ -80,7 +82,7 @@ class FrameworkErrorTab(QWidget):
         dl.setSpacing(8)
         dl.addWidget(section_label("🎯 错误按 URL 聚合"))
         dl.addWidget(self._url_table, 1)
-        dl.addWidget(section_label("📋 错误明细（双击查看完整堆栈）"))
+        dl.addWidget(section_label("📋 错误明细（按根因去重，双击查看完整堆栈）"))
         dl.addWidget(self._list_table, 3)
 
         # ---------- 完整堆栈页 ----------
@@ -144,18 +146,30 @@ class FrameworkErrorTab(QWidget):
         urls = self.analyzers.error.by_url(limit=20)
         self._url_table.set_data(urls)
 
-        rows = self.analyzers.error.details(limit=200)
-        # 补全显示字段：优先请求URL，其次服务URL/资源URL
-        show_rows = []
+        rows = self.analyzers.error.details(limit=500)
+        # 按根因去重：相同根因只保留一条代表错误，并统计出现次数
+        # （扫描窗口有限，避免对每条错误都查一次堆栈）
+        by_root: dict[str, dict] = {}
         for r in rows:
-            url = r.get("req_url") or r.get("json_service_url") or r.get("res_url") or ""
-            show_rows.append({
-                "id": r["id"],
-                "ts": r["ts"],
-                "kind": _KIND_NAMES.get(r["kind"], r["kind"]),
-                "req_url": url,
-                "err_msg": r.get("err_msg") or r.get("res_detail") or r.get("error_head") or "",
-            })
-        self._list_table._current_rows = rows
-        self._list_table.set_data(show_rows)
+            stack = self.analyzers.error.stack(r["id"], limit=5000) if r["id"] else []
+            msgs = [s.get("message", "") for s in stack]
+            root = extract_root_cause(msgs)
+            key = root if root else "（无根因）"
+            if key not in by_root:
+                url = r.get("req_url") or r.get("json_service_url") or r.get("res_url") or ""
+                by_root[key] = {
+                    "id": r["id"],
+                    "count": 0,
+                    "ts": r["ts"],
+                    "kind": _KIND_NAMES.get(r["kind"], r["kind"]),
+                    "req_url": clean_noise(url),
+                    "err_msg": clean_noise(
+                        r.get("err_msg") or r.get("res_detail") or r.get("error_head") or ""
+                    ),
+                }
+            by_root[key]["count"] += 1
+
+        list_rows = sorted(by_root.values(), key=lambda x: x["count"], reverse=True)
+        self._list_table._current_rows = list(list_rows)
+        self._list_table.set_data(list_rows)
         self._stack_table.clear()

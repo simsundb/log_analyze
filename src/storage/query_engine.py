@@ -172,7 +172,9 @@ class QueryEngine:
     ) -> list[dict[str, Any]]:
         f = filters or Filters()
         where, params = _where(f)
-        if f.order_by:
+        # 白名单校验排序列，防止注入
+        _ALLOWED_ORDER = {"ts_epoch", "line_no", "id", "level", "thread", "logger", "kind"}
+        if f.order_by in _ALLOWED_ORDER:
             order_col = f.order_by
         else:
             order_col = "ts_epoch"

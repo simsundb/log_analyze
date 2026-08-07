@@ -92,7 +92,9 @@ class SqlPerfAnalyzer:
         sql = (
             "SELECT d.sql, "
             "(SELECT d2.params FROM hycommon d2 JOIN entries e2 ON e2.id = d2.entry_id "
-            " WHERE d2.sql = d.sql ORDER BY d2.latency DESC LIMIT 1) AS sample_params, "
+            " WHERE d2.sql = d.sql AND e2.file_id = e.file_id "
+            "   AND d2.latency >= 0 "
+            " ORDER BY d2.latency DESC LIMIT 1) AS sample_params, "
             "COUNT(*) calls, "
             "COALESCE(AVG(d.latency),0) avg_latency, "
             "COALESCE(MAX(d.latency),0) max_latency, "

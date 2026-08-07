@@ -63,7 +63,8 @@ class HyFrameworkEntry(LogEntry):
         结构化类型（remote_call / req_error / res_error / json_error / error）
         以及 param_warn（用于配置参数聚合）都会写入；只有 plain 不建扩展行。
         """
-        if self.kind == "plain":
+        # stack_line 无结构化字段，也跳过，避免扩展表大量全 NULL 行
+        if self.kind in ("plain", "stack_line"):
             return {}
         return {
             "kind": self.kind,

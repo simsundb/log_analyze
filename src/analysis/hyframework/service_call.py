@@ -31,10 +31,11 @@ class ServiceCallAnalyzer:
         f = self._scope(filters)
         rows = self._by_app(f, limit=100000)
         total_calls = sum(r["calls"] for r in rows)
-        latencies = []
-        for r in rows:
-            latencies.extend([r["avg_latency"]] * r["calls"])
-        avg = sum(latencies) / len(latencies) if latencies else 0
+        # 加权平均，避免把 O(调用数) 个浮点展开进内存
+        avg = (
+            sum(r["avg_latency"] * r["calls"] for r in rows) / total_calls
+            if total_calls else 0
+        )
         return {
             "total_apps": len(rows),
             "total_calls": total_calls,
