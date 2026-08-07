@@ -89,9 +89,6 @@ class MainWindow(QMainWindow):
         act_html.triggered.connect(self._export_current)
         act_all = m_export.addAction("导出所有文件报告...")
         act_all.triggered.connect(self._export_all)
-        m_export.addSeparator()
-        act_excel = m_export.addAction("导出 Excel（待实现）")
-        act_excel.triggered.connect(lambda: self._not_ready("Excel 导出"))
 
         m_help = mb.addMenu("帮助(&H)")
         act_help = m_help.addAction("使用手册")
@@ -100,9 +97,6 @@ class MainWindow(QMainWindow):
         m_help.addSeparator()
         act_about = m_help.addAction("关于")
         act_about.triggered.connect(self._show_about)
-
-    def _not_ready(self, feature: str) -> None:
-        QMessageBox.information(self, feature, f"{feature} 将在后续版本提供。")
 
     def _show_help(self) -> None:
         from .common.help_dialog import HelpDialog
