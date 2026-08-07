@@ -269,6 +269,8 @@ class _FileWorker:
 
     def __init__(self, parser_cls: type, extend_table: str, extend_cols: list):
         self._parser = parser_cls()
+        self._parser_name = getattr(parser_cls, "display_name", "")
+        self._error_group_kinds = getattr(parser_cls, "error_group_kinds", ("error",))
         self._extend_table = extend_table
         self._extend_cols = extend_cols
 
@@ -323,7 +325,7 @@ class _FileWorker:
                 entry_id = self._insert_entry(
                     cur, file_id, entry, current_error_id
                 )
-                if entry.kind == "error":
+                if entry.kind in self._error_group_kinds:
                     cur.execute(
                         "UPDATE entries SET error_id=? WHERE id=?",
                         (entry_id, entry_id),
@@ -402,14 +404,14 @@ class _FileWorker:
             [entry_id] + vals,
         )
 
-    @staticmethod
-    def _file_id(cur: sqlite3.Cursor, path: str) -> int:
+    def _file_id(self, cur: sqlite3.Cursor, path: str) -> int:
         cur.execute("SELECT id FROM files WHERE path=?", (path,))
         row = cur.fetchone()
         if row:
             return row[0]
         size = os.path.getsize(path)
         cur.execute(
-            "INSERT INTO files (path, size) VALUES (?, ?)", (path, size)
+            "INSERT INTO files (path, size, parser_name) VALUES (?, ?, ?)",
+            (path, size, self._parser_name),
         )
         return cur.lastrowid

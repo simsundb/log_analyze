@@ -1,8 +1,9 @@
 """HTML 报告导出器。
 
-对单个文件生成自包含的 HTML 报告（内嵌图表为 base64 PNG），
-包含概览 / SQL 性能 / 接口统计 / 错误分析 / 大结果集五个维度的
-汇总卡片 + 明细表格。
+对单个文件生成自包含的 HTML 报告（内嵌图表为 base64 PNG）。
+按日志类型分派到不同导出器子类：
+  * HyCommonHtmlExporter  — 概览 / SQL 性能 / 接口统计 / 错误分析 / 大结果集
+  * HyFrameworkHtmlExporter — 概览 / 服务调用 / 错误分析 / 配置警告
 """
 from __future__ import annotations
 
@@ -11,7 +12,6 @@ import io
 from datetime import datetime
 from typing import Any, Optional
 
-from ..analysis.hycommon import HyCommonAnalyzers
 from ..storage.query_engine import QueryEngine
 
 #: 明细表格最大行数（报告保持可读）
@@ -94,42 +94,14 @@ def _card(title: str, value: str) -> str:
     )
 
 
-class HtmlExporter:
-    """Builds a self-contained HTML report for one log file."""
-
-    def __init__(self, engine: QueryEngine, file_id: int):
-        self._engine = engine
-        self._file_id = file_id
-        self._an = HyCommonAnalyzers(engine)
-        self._an.set_scope([file_id])
-
-    # ------------------------------------------------------------------
-
-    def render(self) -> str:
-        f = next((f for f in self._engine.files() if f["id"] == self._file_id), None)
-        filename = f["path"].split("/")[-1] if f else "unknown"
-        generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        sections = [
-            self._overview_section(),
-            self._sql_section(),
-            self._service_section(),
-            self._error_section(),
-            self._large_section(),
-        ]
-
-        html = f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<title>日志分析报告 - {_esc(filename)}</title>
-<style>
+_CSS = """
     body {{ font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
            margin: 0; padding: 24px; background: #f4f5f7; color: #222; }}
     .wrap {{ max-width: 1100px; margin: 0 auto; }}
     h1 {{ font-size: 22px; border-bottom: 2px solid #4c72b0; padding-bottom: 8px; }}
     h2 {{ font-size: 17px; color: #2b3a55; margin-top: 28px;
           border-left: 4px solid #4c72b0; padding-left: 8px; }}
+    h3 {{ font-size: 14px; color: #3a4a66; margin-top: 18px; }}
     .meta {{ color: #666; font-size: 13px; margin-bottom: 8px; }}
     .cards {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }}
     .card {{ background: #fff; border: 1px solid #e0e3e8; border-radius: 6px;
@@ -170,6 +142,42 @@ class HtmlExporter:
                  border-bottom: 2px solid #4c72b0; padding-bottom: 8px; }}
     .titlebar h1 {{ border: none; padding: 0; margin: 0; }}
     .titlebar .author {{ color: #6b7078; font-size: 13px; }}
+    .stack {{ background: #f6f8fa; border: 1px solid #e0e3e8; border-radius: 4px;
+              padding: 8px; font-family: Menlo, Consolas, monospace;
+              font-size: 10.5px; white-space: pre-wrap; word-break: break-all;
+              max-height: 300px; overflow: auto; }}
+"""
+
+
+class HtmlExporter:
+    """Base class: renders a self-contained HTML report for one log file.
+
+    Subclasses implement :meth:`sections` returning the report body sections.
+    """
+
+    #: 报告内显示的日志类型名
+    type_label: str = "日志"
+
+    def __init__(self, engine: QueryEngine, file_id: int):
+        self._engine = engine
+        self._file_id = file_id
+
+    # ------------------------------------------------------------------
+
+    def render(self) -> str:
+        f = next((f for f in self._engine.files() if f["id"] == self._file_id), None)
+        filename = f["path"].split("/")[-1] if f else "unknown"
+        generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        sections = self.sections()
+
+        html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>{_esc(self.type_label)}分析报告 - {_esc(filename)}</title>
+<style>
+{_CSS}
 </style>
 </head>
 <body><div class="wrap">
@@ -177,14 +185,77 @@ class HtmlExporter:
         <h1>资源管控中心-日志分析工具V1.0</h1>
         <span class="author">作者：SunZH</span>
     </div>
-    <h2 style="border:none;color:#2b3a55;font-size:15px;margin-top:8px;">日志分析报告</h2>
+    <h2 style="border:none;color:#2b3a55;font-size:15px;margin-top:8px;">{_esc(self.type_label)}分析报告</h2>
     <div class="meta">文件：{_esc(filename)} · 生成时间：{generated}</div>
     {''.join(sections)}
 </div></body></html>"""
         return html
 
+    def sections(self) -> list[str]:
+        """Return the HTML body sections. Override in subclasses."""
+        return []
+
     # ------------------------------------------------------------------
-    # sections
+
+    def _overview_section(self) -> str:
+        total = self._engine.count()
+        t0, t1 = self._engine.time_range()
+        t0s = datetime.fromtimestamp(t0 / 1000).strftime("%m-%d %H:%M") if t0 else "-"
+        t1s = datetime.fromtimestamp(t1 / 1000).strftime("%m-%d %H:%M") if t1 else "-"
+
+        cards = "".join([
+            _card("总记录数", _fmt_num(total)),
+            _card("时间范围", f"{t0s} ~ {t1s}"),
+        ])
+
+        chart_html = ""
+        levels = self._engine.level_counts()
+        if levels:
+            chart_html = self._chart(levels)
+
+        return f"<h2>概览</h2><div class='cards'>{cards}</div>{chart_html}"
+
+    # ------------------------------------------------------------------
+
+    def _chart(self, data) -> str:
+        """Render (label, value) pairs into a PNG data-URI chart."""
+        from ..ui.common.chart_widget import ChartWidget
+
+        labels = [str(d[0]) for d in data]
+        values = [d[1] for d in data]
+        cw = ChartWidget()
+        if len(labels) <= 6:
+            cw.pie(labels, values)
+        else:
+            cw.bar(labels, values)
+        cw.canvas.draw()
+        return f"<img src='{_chart_to_png(cw.figure)}' alt='chart'>"
+
+
+# ======================================================================
+# HyCommon 导出器
+# ======================================================================
+
+class HyCommonHtmlExporter(HtmlExporter):
+    type_label = "HyCommon"
+
+    def __init__(self, engine: QueryEngine, file_id: int):
+        super().__init__(engine, file_id)
+        from ..analysis.hycommon import HyCommonAnalyzers
+
+        self._an = HyCommonAnalyzers(engine)
+        self._an.set_scope([file_id])
+
+    def sections(self) -> list[str]:
+        return [
+            self._overview_section(),
+            self._sql_section(),
+            self._service_section(),
+            self._error_section(),
+            self._large_section(),
+        ]
+
+    # ------------------------------------------------------------------
 
     def _overview_section(self) -> str:
         total = self._engine.count()
@@ -200,7 +271,6 @@ class HtmlExporter:
             _card("堆栈行数", _fmt_num(err["stack_lines"])),
         ])
 
-        # level chart
         chart_html = ""
         levels = self._engine.level_counts()
         if levels:
@@ -377,19 +447,161 @@ class HtmlExporter:
         )
         return f"<h2>大结果集</h2><div class='cards'>{cards}</div>{table}"
 
+
+# ======================================================================
+# HyFramework 导出器
+# ======================================================================
+
+class HyFrameworkHtmlExporter(HtmlExporter):
+    type_label = "HyFramework"
+
+    def __init__(self, engine: QueryEngine, file_id: int):
+        super().__init__(engine, file_id)
+        from ..analysis.hyframework import HyFrameworkAnalyzers
+
+        self._an = HyFrameworkAnalyzers(engine)
+        self._an.set_scope([file_id])
+
+    def sections(self) -> list[str]:
+        return [
+            self._overview_section(),
+            self._service_section(),
+            self._error_section(),
+            self._param_section(),
+        ]
+
     # ------------------------------------------------------------------
 
-    def _chart(self, data) -> str:
-        """Render (label, value) pairs into a PNG data-URI chart."""
-        from ..ui.common.chart_widget import ChartWidget
+    def _overview_section(self) -> str:
+        total = self._engine.count()
+        t0, t1 = self._engine.time_range()
+        t0s = datetime.fromtimestamp(t0 / 1000).strftime("%m-%d %H:%M") if t0 else "-"
+        t1s = datetime.fromtimestamp(t1 / 1000).strftime("%m-%d %H:%M") if t1 else "-"
+        svc = self._an.service.summary()
+        err = self._an.error.summary()
+        param = self._an.param.summary()
 
-        labels = [str(d[0]) for d in data]
-        values = [d[1] for d in data]
-        # prefer pie for few categories, bar otherwise
-        cw = ChartWidget()
-        if len(labels) <= 6:
-            cw.pie(labels, values)
-        else:
-            cw.bar(labels, values)
-        cw.canvas.draw()
-        return f"<img src='{_chart_to_png(cw.figure)}' alt='chart'>"
+        cards = "".join([
+            _card("总记录数", _fmt_num(total)),
+            _card("服务调用", _fmt_num(svc["total_calls"])),
+            _card("错误数", _fmt_num(err["total"])),
+            _card("配置警告", _fmt_num(param["total"])),
+            _card("时间范围", f"{t0s} ~ {t1s}"),
+        ])
+
+        chart_html = ""
+        levels = self._engine.level_counts()
+        if levels:
+            chart_html = self._chart(levels)
+
+        return f"<h2>概览</h2><div class='cards'>{cards}</div>{chart_html}"
+
+    def _service_section(self) -> str:
+        s = self._an.service.summary()
+        cards = "".join([
+            _card("服务应用数", _fmt_num(s["total_apps"])),
+            _card("总调用", _fmt_num(s["total_calls"])),
+            _card("平均耗时", _fmt_ms(s["avg_latency"])),
+            _card("最大耗时", _fmt_ms(s["max_latency"])),
+        ])
+
+        by_app = self._an.service.by_app(limit=_MAX_ROWS)
+        app_rows = [
+            [_fmt_num(r["calls"]), _fmt_ms(r["avg_latency"]),
+             _fmt_ms(r["max_latency"]), r["app"]]
+            for r in by_app
+        ]
+        table = _html_table(
+            ["调用次数", "平均耗时", "最大耗时", "服务应用"],
+            app_rows,
+            col_classes=["w-col-num", "w-col-num", "w-col-num", "w-col-url"],
+        )
+
+        chart_html = self._chart(
+            [(r["app"], r["calls"]) for r in by_app]
+        ) if by_app else ""
+
+        slow = self._an.service.slow_calls(min_ms=1000, limit=_MAX_ROWS)
+        slow_rows = [[r["ts"], _fmt_ms(r["call_latency"]), r["service_app"]]
+                     for r in slow]
+        slow_table = _html_table(
+            ["时间", "耗时", "服务应用"],
+            slow_rows,
+            col_classes=["w-col-time", "w-col-num", "w-col-url"],
+        )
+
+        return (
+            f"<h2>服务调用</h2><div class='cards'>{cards}</div>"
+            f"<div class='chart'>{chart_html}</div>{table}"
+            f"<h3>慢调用（&gt;1s）</h3>{slow_table}"
+        )
+
+    def _error_section(self) -> str:
+        s = self._an.error.summary()
+        by_kind = {k: v for k, v in s["by_kind"]}
+        cards = "".join([
+            _card("错误总数", _fmt_num(s["total"])),
+            _card("请求错误", _fmt_num(by_kind.get("req_error", 0))),
+            _card("资源错误", _fmt_num(by_kind.get("res_error", 0))),
+            _card("普通错误", _fmt_num(by_kind.get("error", 0))),
+        ])
+
+        chart_html = self._chart(s["by_kind"]) if s["by_kind"] else ""
+
+        urls = self._an.error.by_url(limit=20)
+        url_rows = [[_fmt_num(r["n"]), r["url"]] for r in urls]
+        url_table = _html_table(
+            ["次数", "URL"],
+            url_rows,
+            col_classes=["w-col-num", "w-col-url"],
+        )
+
+        details = self._an.error.details(limit=_MAX_ROWS)
+        det_rows = []
+        for r in details:
+            url = r.get("req_url") or r.get("res_url") or r.get("json_service_url") or ""
+            msg = r.get("err_msg") or r.get("res_detail") or r.get("error_head") or ""
+            det_rows.append([r["ts"], r["kind"], url, msg])
+        det_table = _html_table(
+            ["时间", "类型", "URL", "错误消息"],
+            det_rows,
+            col_classes=["w-col-time", "w-col-num", "w-col-url", "w-col-sql"],
+        )
+
+        return (
+            f"<h2>错误分析</h2><div class='cards'>{cards}</div>"
+            f"<div class='chart'>{chart_html}</div>"
+            f"<h3>错误按 URL</h3>{url_table}"
+            f"<h3>错误明细</h3>{det_table}"
+        )
+
+    def _param_section(self) -> str:
+        s = self._an.param.summary()
+        cards = "".join([
+            _card("警告总数", _fmt_num(s["total"])),
+            _card("涉及参数", _fmt_num(s["distinct_params"])),
+        ])
+
+        by_param = self._an.param.by_param(limit=_MAX_ROWS)
+        param_rows = [[_fmt_num(r["n"]), r["param"]] for r in by_param]
+        param_table = _html_table(
+            ["次数", "参数名"],
+            param_rows,
+            col_classes=["w-col-num", "w-col-url"],
+        )
+
+        chart_html = self._chart(
+            [(r["param"], r["n"]) for r in by_param]
+        ) if by_param else ""
+
+        return (
+            f"<h2>配置警告</h2><div class='cards'>{cards}</div>"
+            f"<div class='chart'>{chart_html}</div>{param_table}"
+        )
+
+
+def exporter_for(parser_name: str, engine: QueryEngine, file_id: int) -> HtmlExporter:
+    """按日志类型返回对应的导出器实例。"""
+    if parser_name == "HyFramework":
+        return HyFrameworkHtmlExporter(engine, file_id)
+    return HyCommonHtmlExporter(engine, file_id)

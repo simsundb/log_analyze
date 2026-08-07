@@ -155,7 +155,8 @@ class QueryEngine:
             return [
                 dict(r)
                 for r in c.execute(
-                    "SELECT f.id, f.path, f.size, COUNT(e.id) AS entries "
+                    "SELECT f.id, f.path, f.size, f.parser_name, "
+                    "COUNT(e.id) AS entries "
                     "FROM files f LEFT JOIN entries e ON e.file_id = f.id "
                     "GROUP BY f.id ORDER BY f.path"
                 )

@@ -62,6 +62,9 @@ class HyFrameworkParser(BaseParser):
     file_patterns = ("*hyframework*.log", "*.log")
     entry_type = HyFrameworkEntry
 
+    #: 这些结构化错误类型后面也跟 Java 堆栈，需作为堆栈分组 leader
+    error_group_kinds = ("error", "req_error", "res_error", "json_error")
+
     #: extension table the indexer creates for structured fields
     extend_table = "hyframework"
     extend_columns = (

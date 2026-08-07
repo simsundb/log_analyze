@@ -351,8 +351,10 @@ class MainWindow(QMainWindow):
         if fid >= 0:
             info = next((f for f in self._engine.files() if f["id"] == fid), None)
             if info:
+                size_mb = info.get("size", 0) / 1024 / 1024
+                size_txt = f"{size_mb:.1f} MB" if size_mb >= 1 else f"{info.get('size', 0)/1024:.0f} KB"
                 self.statusBar().showMessage(
-                    f"当前文件：{info['path']}（{info['entries']:,} 条记录）"
+                    f"当前文件：{info['path']}（{size_txt}，{info['entries']:,} 条记录）"
                 )
                 return
         self.statusBar().showMessage(

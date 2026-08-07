@@ -10,7 +10,7 @@ import os
 import zipfile
 
 from ..storage.query_engine import QueryEngine
-from .html_exporter import HtmlExporter
+from .html_exporter import exporter_for
 
 
 def sanitize_filename(path: str) -> str:
@@ -24,7 +24,8 @@ def export_single(engine: QueryEngine, file_id: int, dest_html: str) -> str:
     info = next((f for f in engine.files() if f["id"] == file_id), None)
     if info is None:
         raise ValueError(f"file_id {file_id} not found")
-    html = HtmlExporter(engine, file_id).render()
+    parser_name = info.get("parser_name") or "HyCommon"
+    html = exporter_for(parser_name, engine, file_id).render()
     with open(dest_html, "w", encoding="utf-8") as fh:
         fh.write(html)
     return dest_html
@@ -36,6 +37,7 @@ def export_all(engine: QueryEngine, dest_zip: str) -> str:
     with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED) as outer:
         for info in files:
             name = sanitize_filename(info["path"]) + ".html"
-            html = HtmlExporter(engine, info["id"]).render()
+            parser_name = info.get("parser_name") or "HyCommon"
+            html = exporter_for(parser_name, engine, info["id"]).render()
             outer.writestr(name, html, compress_type=zipfile.ZIP_DEFLATED)
     return dest_zip

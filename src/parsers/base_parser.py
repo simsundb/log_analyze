@@ -28,6 +28,11 @@ class BaseParser(ABC):
     #: dataclass type produced by :meth:`parse_line`
     entry_type: type[LogEntry] = LogEntry
 
+    #: kinds treated as error group leaders (stack continuation lines get
+    #: grouped under these). Subclasses may extend, e.g. framework parsers
+    #: with structured error kinds.
+    error_group_kinds: tuple[str, ...] = ("error",)
+
     @abstractmethod
     def can_parse(self, sample_line: str) -> bool:
         """Return True if this parser recognises ``sample_line`` (first
