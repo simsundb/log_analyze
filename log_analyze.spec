@@ -38,8 +38,11 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
-    excludes=[],
+    # runtime hook 修复 PySide6 6.11 冻结环境下 shibokensupport 签名检查崩溃
+    runtime_hooks=["rthook_fix_pyside6_signature.py"],
+    # matplotlib.backends.qt_editor 是 matplotlib 的 Qt 交互式图形编辑器，
+    # 本工具用不到；排除它可减少触发 shibokensupport 签名检查的模块。
+    excludes=["matplotlib.backends.qt_editor", "matplotlib.backends._backend_tk", "tkinter"],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
