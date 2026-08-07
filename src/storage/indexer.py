@@ -362,7 +362,10 @@ class _FileWorker:
             ts_raw = entry.timestamp_raw
 
         kind = getattr(entry, "kind", "") or "plain"
-        group_id = current_error_id
+        # 只有 stack_line（异常堆栈续行）才归属当前错误组；
+        # 普通行（param_warn / remote_call / plain 等）的 error_id 应为 NULL，
+        # 否则会污染错误分组查询。
+        group_id = current_error_id if kind == "stack_line" else None
 
         cur.execute(
             "INSERT INTO entries (file_id, line_no, ts, ts_epoch, level, "
