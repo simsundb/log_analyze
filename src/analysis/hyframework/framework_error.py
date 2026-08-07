@@ -114,7 +114,7 @@ class FrameworkErrorAnalyzer:
 
         从每条错误的完整堆栈中提取「最后一层 Caused by」作为根因，
         并按根因聚合——重点展示真正的问题（表不存在/权限不足/SQL 错误等），
-        而不是重复的框架堆栈。
+        而不是重复的框架堆栈。同时捕获触发根因的 SQL（executing SQL [...]）。
         """
         f = self._scope(filters)
         rows = self.details(f, limit=2000)
@@ -124,10 +124,13 @@ class FrameworkErrorAnalyzer:
             stack = self.stack(eid, limit=5000) if eid else []
             messages = [s.get("message", "") for s in stack]
             root = extract_root_cause(messages)
+            sql = extract_sql(messages)
             key = root if root else "（无根因）"
             if key not in agg:
-                agg[key] = {"root": key, "count": 0}
+                agg[key] = {"root": key, "count": 0, "sql": ""}
             agg[key]["count"] += 1
+            if not agg[key]["sql"] and sql:
+                agg[key]["sql"] = sql[:300]
         return sorted(agg.values(), key=lambda x: x["count"], reverse=True)[:limit]
 
     def stack(self, error_id: int, limit: int = 2000) -> list[dict[str, Any]]:
@@ -146,6 +149,29 @@ class FrameworkErrorAnalyzer:
             keyword=f.keyword,
         )
         return self._engine.error_groups(err_f, limit=limit)
+
+
+def extract_sql(stack_lines: list[str]) -> str:
+    """从堆栈中捕获触发错误的 SQL 语句。
+
+    规则：取 ``Caused by: ... SQLGrammarException: JDBC exception executing
+    SQL [<sql>]`` 或 ``Caused by: ErrorCode : ..., Sql = <sql>`` 里的 SQL。
+    同一错误的多层 Caused by 中取第一条含 SQL 的。
+    """
+    for line in stack_lines:
+        line = line.strip()
+        if not line.startswith("Caused by:"):
+            continue
+        body = line[len("Caused by:"):].strip()
+        # 形式1: SQLGrammarException: JDBC exception executing SQL [xxx]
+        m = re.search(r"executing SQL \[(.*?)\](?:$|\[)", body, re.S)
+        if m and m.group(1).strip():
+            return m.group(1).strip()
+        # 形式2: ErrorCode : xxx, Sql = xxx, Error Msg = ...
+        m = re.search(r"Sql\s*=\s*(.*?), Error Msg\s*=", body, re.S)
+        if m and m.group(1).strip():
+            return m.group(1).strip()
+    return ""
 
 
 def clean_noise(msg: str) -> str:

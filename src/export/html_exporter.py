@@ -550,11 +550,11 @@ class HyFrameworkHtmlExporter(HtmlExporter):
 
         # 根因聚合（重点）
         roots = self._an.error.by_root_cause(limit=20)
-        root_rows = [[_fmt_num(r["count"]), r["root"]] for r in roots]
+        root_rows = [[_fmt_num(r["count"]), r["root"], r.get("sql", "")] for r in roots]
         root_table = _html_table(
-            ["次数", "根因"],
+            ["次数", "根因", "触发SQL"],
             root_rows,
-            col_classes=["w-col-num", "w-col-sql"],
+            col_classes=["w-col-num", "w-col-sql", "w-col-sql"],
         )
 
         urls = self._an.error.by_url(limit=20)

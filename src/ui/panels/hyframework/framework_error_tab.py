@@ -38,10 +38,11 @@ class FrameworkErrorTab(QWidget):
 
         self._kind_chart = ChartWidget()
 
-        # 根因聚合表（重点：Caused by 最深层根因）
+        # 根因聚合表（重点：Caused by 最深层根因 + 触发SQL）
         self._root_table = DetailTableView([
             ("count", "次数", 80),
-            ("root", "根因", 520),
+            ("root", "根因", 380),
+            ("sql", "触发SQL", 360),
         ])
 
         self._url_table = DetailTableView([
