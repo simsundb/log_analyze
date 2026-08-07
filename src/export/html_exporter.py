@@ -467,7 +467,6 @@ class HyFrameworkHtmlExporter(HtmlExporter):
             self._overview_section(),
             self._service_section(),
             self._error_section(),
-            self._param_section(),
         ]
 
     # ------------------------------------------------------------------

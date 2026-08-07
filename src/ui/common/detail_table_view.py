@@ -94,9 +94,50 @@ class DetailTableView(QTableView):
         # 双击行 → 完整内容详情对话框
         self.doubleClicked.connect(self._on_double_click)
 
+        # 底部提示（数据超过上限时显示）——覆盖在表格 viewport 右下角
+        self._hint = QLabel(self.viewport())
+        self._hint.setStyleSheet(
+            "color:#b07810; background:rgba(255,252,240,0.92);"
+            "font-size:11px; padding:2px 8px; border:1px solid #e8c86a;"
+            "border-radius:3px;"
+        )
+        self._hint.hide()
+        self._hint.raise_()
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        if hasattr(self, "_hint"):
+            self._hint.adjustSize()
+            self._hint.move(
+                self.viewport().width() - self._hint.width() - 6,
+                self.viewport().height() - self._hint.height() - 6,
+            )
+
+    def set_hint(self, text: str) -> None:
+        """设置并显示表格右下角提示（空串隐藏）。"""
+        if text:
+            self._hint.setText(text)
+            self._hint.adjustSize()
+            self._hint.move(
+                self.viewport().width() - self._hint.width() - 6,
+                self.viewport().height() - self._hint.height() - 6,
+            )
+            self._hint.show()
+            self._hint.raise_()
+        else:
+            self._hint.hide()
+
+    def _update_hint(self, total: int) -> None:
+        if total > self._MAX_ROWS:
+            self.set_hint(f"仅显示前 {self._MAX_ROWS} 条（共 {total} 条）")
+        else:
+            self.set_hint("")
+
     def set_data(self, rows: list[dict[str, Any]]) -> None:
         # 全局限制：任何窗口最多展示 100 条，避免数据过多看不过来
+        total = len(rows)
         rows = rows[: self._MAX_ROWS]
+        self._update_hint(total)
         # 填充数据期间临时关闭排序，避免空行触发 lessThan
         sorting = self.isSortingEnabled()
         if sorting:

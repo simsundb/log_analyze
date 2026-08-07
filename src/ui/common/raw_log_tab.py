@@ -77,6 +77,7 @@ class RawLogTab(QWidget):
         f = self.search.filters()
         f.file_ids = self._file_ids
         limit = None
+        hint = ""
         # 默认只显示 ERROR；无 ERROR 时回退到 50 条；ERROR 多时也限 100 条
         if self._default_error_only and not self._user_has_override():
             err_count = self.engine.count(Filters(
@@ -87,10 +88,15 @@ class RawLogTab(QWidget):
             if err_count > 0:
                 f.levels = ["ERROR"]
                 limit = self._ERROR_LIMIT
+                hint = f"默认仅显示 ERROR（最多 {self._ERROR_LIMIT} 条）"
             else:
                 limit = self._FALLBACK_LIMIT
+                hint = f"无 ERROR，显示最近 {self._FALLBACK_LIMIT} 条"
         self.model.set_filters(f, limit=limit)
-        self._count_label.setText(f"共 {self.model.rowCount():,} 条")
+        self._count_label.setText(
+            f"共 {self.model.rowCount():,} 条"
+            + (f" · {hint}" if hint else "")
+        )
 
     def _user_has_override(self) -> bool:
         """用户是否在搜索栏设置了显式筛选（级别/关键词/时间/类型）。"""
