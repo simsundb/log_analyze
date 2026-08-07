@@ -38,6 +38,12 @@ class FrameworkErrorTab(QWidget):
 
         self._kind_chart = ChartWidget()
 
+        # 根因聚合表（重点：Caused by 最深层根因）
+        self._root_table = DetailTableView([
+            ("count", "次数", 80),
+            ("root", "根因", 520),
+        ])
+
         self._url_table = DetailTableView([
             ("n", "次数", 80),
             ("url", "URL", 480),
@@ -71,6 +77,8 @@ class FrameworkErrorTab(QWidget):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(8)
         lay.addWidget(self.cards)
+        lay.addWidget(section_label("🔍 错误按根因聚合（Caused by 最深层，重点）"))
+        lay.addWidget(self._root_table, 2)
         lay.addLayout(top, 3)
         lay.addWidget(section_label("🧩 错误按消息聚合"))
         lay.addWidget(self._msg_table, 2)
@@ -111,6 +119,10 @@ class FrameworkErrorTab(QWidget):
 
         urls = self.analyzers.error.by_url(limit=20)
         self._url_table.set_data(urls)
+
+        # 根因聚合（重点）
+        roots = self.analyzers.error.by_root_cause(limit=20)
+        self._root_table.set_data(roots)
 
         msgs = self.analyzers.error.by_errmsg(limit=20)
         self._msg_table.set_data(msgs)

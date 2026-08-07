@@ -97,16 +97,36 @@ class FrameworkErrorAnalyzer:
             return [dict(r) for r in c.execute(sql, params + [limit])]
 
     def by_errmsg(self, filters: Filters | None = None, limit: int = 20) -> list[dict[str, Any]]:
-        """按错误消息聚合（归一化：去掉数字/实例细节）。"""
+        """按错误消息聚合（归一化：去掉数字/实例细节/噪声）。"""
         f = self._scope(filters)
         rows = self.details(f, limit=5000)
-        # 归一化消息：截取异常类型/关键词
         agg: dict[str, dict[str, Any]] = {}
         for r in rows:
             msg = r.get("err_msg") or r.get("res_detail") or r.get("error_head") or ""
-            key = _normalize_err(msg)
+            key = _normalize_err(clean_noise(msg))
             if key not in agg:
-                agg[key] = {"msg": key, "count": 0, "sample": msg[:200]}
+                agg[key] = {"msg": key, "count": 0, "sample": clean_noise(msg)[:200]}
+            agg[key]["count"] += 1
+        return sorted(agg.values(), key=lambda x: x["count"], reverse=True)[:limit]
+
+    def by_root_cause(self, filters: Filters | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        """按错误根因聚合。
+
+        从每条错误的完整堆栈中提取「最后一层 Caused by」作为根因，
+        并按根因聚合——重点展示真正的问题（表不存在/权限不足/SQL 错误等），
+        而不是重复的框架堆栈。
+        """
+        f = self._scope(filters)
+        rows = self.details(f, limit=2000)
+        agg: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            eid = r.get("id")
+            stack = self.stack(eid, limit=5000) if eid else []
+            messages = [s.get("message", "") for s in stack]
+            root = extract_root_cause(messages)
+            key = root if root else "（无根因）"
+            if key not in agg:
+                agg[key] = {"root": key, "count": 0}
             agg[key]["count"] += 1
         return sorted(agg.values(), key=lambda x: x["count"], reverse=True)[:limit]
 
@@ -126,6 +146,63 @@ class FrameworkErrorAnalyzer:
             keyword=f.keyword,
         )
         return self._engine.error_groups(err_f, limit=limit)
+
+
+def clean_noise(msg: str) -> str:
+    """清洗日志中的噪声占位符：\\N、???N/A、???数字、IP:端口 等。
+
+    这些是 GaussDB 驱动/连接信息，对分析根因无意义。
+    """
+    msg = re.sub(r"\?\?\?N/A", "", msg)
+    msg = re.sub(r"\?\?\?\d+", "", msg)
+    msg = msg.replace("\\N", " ")
+    # 去掉 [ip:port/ip:port] 连接信息
+    msg = re.sub(r"\[\d+\.\d+\.\d+\.\d+:\d+[/\d\.:]*\]", "", msg)
+    # 去掉独立的 ip:port
+    msg = re.sub(r"\d+\.\d+\.\d+\.\d+:\d+", "", msg)
+    msg = re.sub(r"\s+", " ", msg).strip()
+    return msg
+
+
+def extract_root_cause(stack_lines: list[str]) -> str:
+    """从完整堆栈中提取根因。
+
+    规则：取「最后一层 Caused by」作为根因（最深层才是真正问题，
+    如表不存在 / 权限不足 / SQL 错误）。若没有 Caused by，则回退到
+    错误头部消息。对 GaussDB 的 ErrorCode / PSQLException 根因，
+    提取其中的 ``ERROR: ...`` / ``Error Msg = ...`` 作为可读错误原因。
+    """
+    caused_rows: list[str] = []
+    for line in stack_lines:
+        line = line.strip()
+        if line.startswith("Caused by:"):
+            caused_rows.append(clean_noise(line[len("Caused by:"):].strip()))
+    if caused_rows:
+        raw = caused_rows[-1]
+        # GaussDB ERROR: xxx 根因
+        m = re.search(r"ERROR:\s*(.*)$", raw)
+        if m and m.group(1).strip():
+            return m.group(1).strip()[:200]
+        # ErrorCode 根因：Error Msg = xxx
+        m = re.search(r"Error Msg\s*=\s*(.*)$", raw)
+        if m and m.group(1).strip():
+            return m.group(1).strip()[:200]
+        return raw[:200]
+    # 无 Caused by：回退到错误头（堆栈首行）
+    if stack_lines:
+        head = clean_noise(stack_lines[0].strip())
+        # 若是 JSON，取 errMsg
+        if head.startswith("{"):
+            import json as _json
+
+            try:
+                data = _json.loads(head)
+                if isinstance(data, dict) and data.get("errMsg"):
+                    head = str(data["errMsg"])
+            except Exception:
+                pass
+        return head[:200]
+    return ""
 
 
 def _normalize_err(msg: str) -> str:

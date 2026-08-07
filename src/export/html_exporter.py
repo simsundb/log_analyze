@@ -548,6 +548,15 @@ class HyFrameworkHtmlExporter(HtmlExporter):
 
         chart_html = self._chart(s["by_kind"]) if s["by_kind"] else ""
 
+        # 根因聚合（重点）
+        roots = self._an.error.by_root_cause(limit=20)
+        root_rows = [[_fmt_num(r["count"]), r["root"]] for r in roots]
+        root_table = _html_table(
+            ["次数", "根因"],
+            root_rows,
+            col_classes=["w-col-num", "w-col-sql"],
+        )
+
         urls = self._an.error.by_url(limit=20)
         url_rows = [[_fmt_num(r["n"]), r["url"]] for r in urls]
         url_table = _html_table(
@@ -571,6 +580,7 @@ class HyFrameworkHtmlExporter(HtmlExporter):
         return (
             f"<h2>错误分析</h2><div class='cards'>{cards}</div>"
             f"<div class='chart'>{chart_html}</div>"
+            f"<h3>错误按根因聚合（Caused by 最深层）</h3>{root_table}"
             f"<h3>错误按 URL</h3>{url_table}"
             f"<h3>错误明细</h3>{det_table}"
         )
