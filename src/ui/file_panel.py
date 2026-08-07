@@ -181,7 +181,8 @@ class FilePanel(QWidget):
             if p in self._files:
                 continue
             self._files.append(p)
-            item = QListWidgetItem(os.path.basename(p))
+            size_txt = self._size_text(p)
+            item = QListWidgetItem(f"{os.path.basename(p)}  [{size_txt}]")
             item.setData(Qt.UserRole, p)
             item.setToolTip(p)
             self._file_list.addItem(item)
@@ -189,6 +190,19 @@ class FilePanel(QWidget):
         # auto-select first file for instant single-file report
         if self._file_list.count() == len(self._files) and len(self._files) == 1:
             self._file_list.setCurrentRow(0)
+
+    @staticmethod
+    def _size_text(path: str) -> str:
+        """返回文件大小的可读文本（KB / MB）。"""
+        try:
+            size = os.path.getsize(path)
+            if size >= 1024 * 1024:
+                return f"{size / 1024 / 1024:.1f}MB"
+            if size >= 1024:
+                return f"{size / 1024:.0f}KB"
+            return f"{size}B"
+        except OSError:
+            return "?"
 
     def _select_all_files(self) -> None:
         """全选左侧列表所有文件（用于并行分析全部文件）。"""
@@ -208,6 +222,18 @@ class FilePanel(QWidget):
             self._file_list.setCurrentRow(0)
         else:
             self._emit_selection()
+
+    def update_file_stats(self, stats: dict[str, int]) -> None:
+        """分析完成后更新文件列表项，追加记录数。stats: path -> entries"""
+        for i in range(self._file_list.count()):
+            item = self._file_list.item(i)
+            path = item.data(Qt.UserRole)
+            size_txt = self._size_text(path)
+            entries = stats.get(path)
+            if entries is not None:
+                item.setText(f"{os.path.basename(path)}  [{size_txt} · {entries:,}条]")
+            else:
+                item.setText(f"{os.path.basename(path)}  [{size_txt}]")
 
     def clear_files(self) -> None:
         self._files.clear()

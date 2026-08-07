@@ -233,9 +233,12 @@ class MainWindow(QMainWindow):
 
         # map loaded paths to their file ids so per-file reports work
         id_map = {}
+        stats = {}
         for f in self._engine.files():
             id_map[f["path"]] = f["id"]
+            stats[f["path"]] = f["entries"]
         self._file_panel.set_file_ids(id_map)
+        self._file_panel.update_file_stats(stats)
 
         self._apply_dimensions()
         self._on_file_selection(self._file_panel.current_file_id())
