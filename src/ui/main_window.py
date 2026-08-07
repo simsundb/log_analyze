@@ -240,7 +240,7 @@ class MainWindow(QMainWindow):
         self._worker = None
 
     def _export_current(self) -> None:
-        """导出当前选中文件的报告为独立 zip。"""
+        """导出当前选中文件的报告为独立 HTML 文件。"""
         if self._engine is None:
             QMessageBox.warning(self, "提示", "请先分析日志。")
             return
@@ -251,14 +251,14 @@ class MainWindow(QMainWindow):
         info = next((f for f in self._engine.files() if f["id"] == fid), None)
         if info is None:
             return
-        default_name = info["path"].split("/")[-1].rsplit(".log", 1)[0] + "_report.zip"
+        default_name = info["path"].split("/")[-1].rsplit(".log", 1)[0] + ".html"
         dest, _ = QFileDialog.getSaveFileName(
-            self, "导出当前文件报告", default_name, "压缩包 (*.zip)"
+            self, "导出当前文件报告", default_name, "HTML 报告 (*.html)"
         )
         if not dest:
             return
-        if not dest.endswith(".zip"):
-            dest += ".zip"
+        if not dest.endswith(".html"):
+            dest += ".html"
         self._run_export(lambda: export_single(self._engine, fid, dest),
                          f"报告已导出：{dest}")
 
