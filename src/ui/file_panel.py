@@ -66,11 +66,15 @@ class FilePanel(QWidget):
         btn_row.setSpacing(6)
         self._add_btn = QPushButton("添加文件")
         self._add_btn.setMinimumHeight(32)
+        self._select_all_btn = QPushButton("全选")
+        self._select_all_btn.setMinimumHeight(32)
         self._clear_btn = QPushButton("清空")
         self._clear_btn.setMinimumHeight(32)
         self._add_btn.clicked.connect(self._pick_files)
+        self._select_all_btn.clicked.connect(self._select_all_files)
         self._clear_btn.clicked.connect(self.clear_files)
         btn_row.addWidget(self._add_btn)
+        btn_row.addWidget(self._select_all_btn)
         btn_row.addWidget(self._clear_btn)
         lay.addLayout(btn_row)
 
@@ -185,6 +189,16 @@ class FilePanel(QWidget):
         # auto-select first file for instant single-file report
         if self._file_list.count() == len(self._files) and len(self._files) == 1:
             self._file_list.setCurrentRow(0)
+
+    def _select_all_files(self) -> None:
+        """全选左侧列表所有文件（用于并行分析全部文件）。"""
+        if self._file_list.count() == 0:
+            return
+        # 先聚焦第一个文件（不改变选择），再全选
+        if self._file_list.currentRow() < 0:
+            self._file_list.setCurrentRow(0)
+        self._file_list.selectAll()
+        self._emit_selection()
 
     def set_file_ids(self, id_map: dict[str, int]) -> None:
         self._path_to_id = id_map

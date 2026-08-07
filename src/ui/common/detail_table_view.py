@@ -17,11 +17,13 @@ from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QPlainTextEdit,
     QPushButton,
+    QTabWidget,
     QTableView,
     QVBoxLayout,
 )
@@ -89,33 +91,70 @@ class DetailTableView(QTableView):
 
 
 class _DetailDialog(QDialog):
-    """显示一行所有列完整内容的对话框，支持滚动与复制。"""
+    """显示一行所有列完整内容的对话框。
+
+    布局：短字段用紧凑网格展示在顶部；长字段（SQL/错误/堆栈）各自占一个
+    Tab，独占最大空间，可滚动、可复制。
+    """
+
+    #: 超过该长度的字段进入 Tab 页（长内容），其余走紧凑网格
+    _LONG_THRESHOLD = 120
 
     def __init__(self, parent, data: dict[str, str]):
         super().__init__(parent)
         self.setWindowTitle("明细详情")
-        self.resize(720, 520)
+        self.resize(900, 680)
+        self.setMinimumSize(700, 500)
 
-        lay = QVBoxLayout(self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
 
-        for title, value in data.items():
-            lay.addWidget(QLabel(f"<b>{title}</b>"))
-            # 短内容用单行标签，长内容用可滚动文本框
-            if len(value) <= 200:
-                lbl = QLabel(value)
-                lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                lbl.setWordWrap(True)
-                lay.addWidget(lbl)
-            else:
+        # ---- 顶部：短字段紧凑网格 ----
+        short = {k: v for k, v in data.items() if len(v) <= self._LONG_THRESHOLD}
+        long = {k: v for k, v in data.items() if len(v) > self._LONG_THRESHOLD}
+
+        if short:
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(4)
+            row = 0
+            col = 0
+            for title, value in short.items():
+                # 每个字段：左侧标题（右对齐小字），右侧值
+                lbl_title = QLabel(title + "：")
+                lbl_title.setStyleSheet("color:#6b7078; font-size:11px;")
+                lbl_title.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                lbl_val = QLabel(value)
+                lbl_val.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                lbl_val.setWordWrap(True)
+                grid.addWidget(lbl_title, row, col * 2)
+                grid.addWidget(lbl_val, row, col * 2 + 1)
+                col += 1
+                if col >= 2:  # 每行两个字段
+                    col = 0
+                    row += 1
+            grid.setColumnStretch(1, 1)
+            grid.setColumnStretch(3, 1)
+            root.addLayout(grid)
+
+        # ---- 长内容：每个字段一个 Tab，独占空间 ----
+        if long:
+            tabs = QTabWidget()
+            tabs.setDocumentMode(True)
+            for title, value in long.items():
                 txt = QPlainTextEdit()
                 txt.setPlainText(value)
                 txt.setReadOnly(True)
-                txt.setMaximumHeight(180)
-                lay.addWidget(txt)
+                txt.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+                tabs.addTab(txt, title)
+            root.addWidget(tabs, 1)  # stretch: 长内容占满剩余空间
 
+        # ---- 底部按钮 ----
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
         btn_close = QPushButton("关闭")
+        btn_close.setMinimumWidth(80)
         btn_close.clicked.connect(self.accept)
         btn_row.addWidget(btn_close)
-        lay.addLayout(btn_row)
+        root.addLayout(btn_row)
