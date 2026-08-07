@@ -16,8 +16,9 @@ venv/
 .vscode/
 *.iml
 
-# Log data (large, not source) - root hycommon/ only
+# Log data (large, not source) - root hycommon/ & hyframework/ only
 /hycommon/
+/hyframework/
 
 # SQLite index
 *.db

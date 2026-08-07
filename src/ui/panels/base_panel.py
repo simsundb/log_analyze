@@ -17,6 +17,10 @@ class BasePanel(QWidget):
     #: which parser this panel serves
     parser_name: str = ""
 
+    #: 分析维度 key → 对应的 Tab 名（用于维度勾选过滤）。
+    #: 面板子类覆盖此映射，维度 key 需与左侧「分析维度」勾选项一致。
+    dimension_tabs: dict[str, list[str]] = {}
+
     def __init__(self, engine: QueryEngine, parent=None):
         super().__init__(parent)
         self.engine = engine

@@ -24,6 +24,14 @@ from .sql_perf_tab import SqlPerfTab
 class HyCommonPanel(BasePanel):
     parser_name = "HyCommon"
 
+    dimension_tabs = {
+        "overview": ["分析概览"],
+        "sql": ["SQL 性能"],
+        "service": ["接口统计"],
+        "error": ["错误分析"],
+        "large": ["大结果集"],
+    }
+
     def build_ui(self) -> None:
         self._analyzers = HyCommonAnalyzers(self.engine)
         self._file_id = -1

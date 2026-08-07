@@ -162,14 +162,19 @@ class MainWindow(QMainWindow):
         if not hasattr(panel, "_tabs"):
             return
         dims = self._file_panel.enabled_dimensions()
-        mapping = {
-            "overview": "分析概览",
-            "sql": "SQL 性能",
-            "service": "接口统计",
-            "error": "错误分析",
-            "large": "大结果集",
-        }
-        keep = {mapping[k] for k in dims}
+        # 每个面板定义自己的维度→Tab 映射；未定义时用默认映射
+        mapping = getattr(panel, "dimension_tabs", None)
+        if not mapping:
+            mapping = {
+                "overview": ["分析概览"],
+                "sql": ["SQL 性能"],
+                "service": ["接口统计"],
+                "error": ["错误分析"],
+                "large": ["大结果集"],
+            }
+        keep: set[str] = set()
+        for k in dims:
+            keep.update(mapping.get(k, []))
         to_remove = []
         for i in range(panel._tabs.count()):
             label = panel._tabs.tabText(i)
