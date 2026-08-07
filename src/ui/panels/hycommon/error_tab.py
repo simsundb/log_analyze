@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from ....analysis.hycommon import HyCommonAnalyzers
 from ...common.chart_widget import ChartWidget
-from ...common.detail_table_view import DetailTableView
+from ...common.detail_table_view import DetailTableView, section_label
 from ...common.stats_cards import StatsCards
 
 
@@ -48,12 +48,9 @@ class ErrorTab(QWidget):
             ("message", "内容", 700),
         ])
 
-        type_lbl = QLabel("错误类型分布（按异常类型聚合）")
-        type_lbl.setStyleSheet("font-weight:600;")
-        group_lbl = QLabel("错误分组（双击查看完整堆栈）")
-        group_lbl.setStyleSheet("font-weight:600;")
-        stack_lbl = QLabel("完整堆栈")
-        stack_lbl.setStyleSheet("font-weight:600;")
+        type_lbl = section_label("🚨 错误类型分布（按异常类型聚合）")
+        group_lbl = section_label("📚 错误分组（双击查看完整堆栈）")
+        stack_lbl = section_label("🧾 完整堆栈")
 
         top = QHBoxLayout()
         top.addWidget(self._type_chart, 2)

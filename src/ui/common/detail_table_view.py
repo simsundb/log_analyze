@@ -29,6 +29,16 @@ from PySide6.QtWidgets import (
 )
 
 
+def section_label(text: str) -> QLabel:
+    """美化的小节标题（带图标前缀，用于各分析 Tab 的分段标题）。"""
+    lbl = QLabel(text)
+    lbl.setStyleSheet(
+        "font-weight:600; font-size:13px; color:#2b3a55;"
+        "border-left:3px solid #4c72b0; padding-left:6px; margin-top:4px;"
+    )
+    return lbl
+
+
 class DetailTableView(QTableView):
     """结果表格。构造时传入列定义与数据。"""
 

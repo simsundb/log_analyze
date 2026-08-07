@@ -1,20 +1,20 @@
 """SQL 性能分析 Tab。
 
 「汇总」：统计卡片（调用数/平均/最大耗时/P50/P90/P95/P99）。
-「明细」：慢 SQL Top 排行表、耗时分布直方图、逐条 SQL 调用明细表。
+「明细」：慢 SQL Top 排行表（支持按最低耗时过滤）、耗时分布直方图、逐条 SQL 调用明细。
 """
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QHBoxLayout,
-    QLabel,
     QVBoxLayout,
     QWidget,
 )
 
 from ....analysis.hycommon import HyCommonAnalyzers
 from ...common.chart_widget import ChartWidget
-from ...common.detail_table_view import DetailTableView
+from ...common.detail_table_view import DetailTableView, section_label
+from ...common.filter_bar import FilterBar
 from ...common.stats_cards import StatsCards
 
 
@@ -33,6 +33,10 @@ class SqlPerfTab(QWidget):
             ("P95", "-"),
             ("P99", "-"),
         ])
+
+        # 慢 SQL 过滤：只显示耗时 >= 阈值的
+        self._filter = FilterBar("只显示耗时 ≥", suffix=" ms", default=100)
+        self._filter.changed.connect(self.refresh)
 
         self._hist = ChartWidget()
 
@@ -53,29 +57,25 @@ class SqlPerfTab(QWidget):
             ("sql", "SQL 语句", 420),
         ])
 
-        hist_lbl = QLabel("耗时分布")
-        hist_lbl.setStyleSheet("font-weight:600;")
+        hist_box = QVBoxLayout()
+        hist_box.addWidget(section_label("⏱ 耗时分布"))
+        hist_box.addWidget(self._hist)
 
-        top = QVBoxLayout()
-        top.addWidget(hist_lbl)
-        top.addWidget(self._hist)
-
-        slow_lbl = QLabel("慢 SQL 排行 (Top 20)")
-        slow_lbl.setStyleSheet("font-weight:600;")
+        slow_box = QVBoxLayout()
+        slow_box.addWidget(section_label("🐢 慢 SQL 排行（Top 20）"))
+        slow_box.addWidget(self._slow_table)
 
         upper = QHBoxLayout()
-        upper.addLayout(top, 2)
-        upper.addWidget(self._slow_table, 3)
-
-        detail_lbl = QLabel("SQL 调用明细 (最近 500 条)")
-        detail_lbl.setStyleSheet("font-weight:600;")
+        upper.addLayout(hist_box, 2)
+        upper.addLayout(slow_box, 3)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(8)
         lay.addWidget(self.cards)
+        lay.addWidget(self._filter)
         lay.addLayout(upper, 3)
-        lay.addWidget(detail_lbl)
+        lay.addWidget(section_label("📋 SQL 调用明细（最近 500 条）"))
         lay.addWidget(self._detail_table, 2)
 
         self.refresh()
@@ -96,8 +96,12 @@ class SqlPerfTab(QWidget):
             self._hist.bar([b for b, _ in hist], [v for _, v in hist],
                            "耗时分布（毫秒）", "条数")
 
-        slow = self.analyzers.sql.slow_sql(limit=20)
-        self._slow_table.set_data(slow)
+        # 慢 SQL 排行（按最低耗时过滤）
+        min_ms = self._filter.threshold()
+        slow = self.analyzers.sql.slow_sql(limit=50)
+        if min_ms is not None:
+            slow = [r for r in slow if r["max_latency"] >= min_ms]
+        self._slow_table.set_data(slow[:20])
 
         details = self.analyzers.sql.details(limit=500)
         self._detail_table.set_data(details)
