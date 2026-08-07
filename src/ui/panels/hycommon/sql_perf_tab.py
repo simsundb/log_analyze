@@ -45,18 +45,20 @@ class SqlPerfTab(QWidget):
             ("avg_latency", "平均耗时", 90),
             ("calls", "调用次数", 75),
             ("total_rows", "返回行数", 75),
+            ("param_count", "参数数量", 70),
             ("sample_params", "调用参数", 160),
-            ("sql", "SQL 语句", 480),
+            ("sql", "SQL 语句", 440),
         ])
 
         self._detail_table = DetailTableView([
             ("ts", "时间", 140),
             ("latency", "耗时(ms)", 80),
             ("row_count", "数据量", 65),
+            ("param_count", "参数数量", 70),
             ("params", "调用参数", 200),
-            ("call_func", "调用函数", 200),
-            ("api_url", "接口URL", 200),
-            ("sql", "SQL 语句", 400),
+            ("call_func", "调用函数", 190),
+            ("api_url", "接口URL", 190),
+            ("sql", "SQL 语句", 380),
         ])
 
         hist_box = QVBoxLayout()
@@ -103,6 +105,8 @@ class SqlPerfTab(QWidget):
         slow = self.analyzers.sql.slow_sql(limit=50)
         if min_ms is not None:
             slow = [r for r in slow if r["max_latency"] >= min_ms]
+        for r in slow:
+            r["param_count"] = _param_count(r.get("sample_params", ""))
         self._slow_table.set_data(slow[:20])
 
         details = self.analyzers.sql.details(limit=500)
@@ -112,4 +116,13 @@ class SqlPerfTab(QWidget):
             key = (d.get("sql"), d.get("params"))
             if key not in dedup:
                 dedup[key] = dict(d)
+        for d in dedup.values():
+            d["param_count"] = _param_count(d.get("params", ""))
         self._detail_table.set_data(list(dedup.values()))
+
+
+def _param_count(params: str) -> int:
+    """统计调用参数的数量（空格分隔）。空参数返回 0。"""
+    if not params:
+        return 0
+    return len([p for p in params.split() if p.strip()])

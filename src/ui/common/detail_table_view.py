@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSortFilterProxyModel, Qt
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -23,10 +23,25 @@ from PySide6.QtWidgets import (
     QLabel,
     QPlainTextEdit,
     QPushButton,
-    QTabWidget,
     QTableView,
     QVBoxLayout,
 )
+
+
+class _SortableProxy(QSortFilterProxyModel):
+    """排序代理：数值列按数值排，文本列按字符串排。"""
+
+    def lessThan(self, left, right):  # noqa: N802
+        li = self.sourceModel().item(left.row(), left.column())
+        ri = self.sourceModel().item(right.row(), right.column())
+        if li is None or ri is None:
+            return False
+        lv = li.data(Qt.UserRole)
+        rv = ri.data(Qt.UserRole)
+        try:
+            return float(lv) < float(rv)
+        except (TypeError, ValueError):
+            return str(lv) < str(rv)
 
 
 def section_label(text: str) -> QLabel:
@@ -40,9 +55,16 @@ def section_label(text: str) -> QLabel:
 
 
 class DetailTableView(QTableView):
-    """结果表格。构造时传入列定义与数据。"""
+    """结果表格。构造时传入列定义与数据，支持点击列名排序。"""
 
-    def __init__(self, columns: list[tuple[str, str, int]], parent=None):
+    #: 数值列（排序时按数值而非文本）
+    _NUM_KEYS = (
+        "latency", "row_count", "calls", "total_rows", "avg_latency",
+        "max_latency", "threshold", "n", "count", "stack_lines",
+    )
+
+    def __init__(self, columns: list[tuple[str, str, int]], parent=None,
+                 sortable: bool = True):
         """columns: (key, title, width)。key 为数据 dict 的字段名。"""
         super().__init__(parent)
         self._columns = columns
@@ -53,7 +75,14 @@ class DetailTableView(QTableView):
 
         self._model = QStandardItemModel(self)
         self._model.setHorizontalHeaderLabels([c[1] for c in columns])
-        self.setModel(self._model)
+        if sortable:
+            self._proxy = _SortableProxy(self)
+            self._proxy.setSourceModel(self._model)
+            self.setModel(self._proxy)
+            self.setSortingEnabled(True)
+        else:
+            self._proxy = None
+            self.setModel(self._model)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.horizontalHeader().setStretchLastSection(True)
         for i, (_k, _t, w) in enumerate(columns):
@@ -63,6 +92,10 @@ class DetailTableView(QTableView):
         self.doubleClicked.connect(self._on_double_click)
 
     def set_data(self, rows: list[dict[str, Any]]) -> None:
+        # 填充数据期间临时关闭排序，避免空行触发 lessThan
+        sorting = self.isSortingEnabled()
+        if sorting:
+            self.setSortingEnabled(False)
         self._model.setRowCount(0)
         self._model.setRowCount(len(rows))
         for r, row in enumerate(rows):
@@ -72,8 +105,15 @@ class DetailTableView(QTableView):
                     value = ""
                 item = QStandardItem(str(value))
                 item.setToolTip(str(value))  # 悬停显示完整内容
-                if key in ("latency", "row_count", "calls", "total_rows", "avg_latency", "max_latency", "threshold", "n"):
+                if key in self._NUM_KEYS:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    # UserRole 存数值，供排序代理按数值比较
+                    try:
+                        item.setData(float(value), Qt.UserRole)
+                    except (TypeError, ValueError):
+                        pass
+                else:
+                    item.setData(str(value), Qt.UserRole)
                 self._model.setItem(r, c, item)
         # 简单着色：ERROR 行红字
         for r, row in enumerate(rows):
@@ -83,14 +123,29 @@ class DetailTableView(QTableView):
                     it = self._model.item(r, c)
                     if it:
                         it.setForeground(QColor("#c62828"))
+        if sorting:
+            self.setSortingEnabled(True)
+            # 重置为默认顺序（无排序指示器）
+            self._proxy.sort(-1, Qt.AscendingOrder)
 
     def clear(self) -> None:
         self._model.setRowCount(0)
 
+    def source_row_for(self, index) -> int:
+        """把视图行号（可能经排序代理）映射为源模型行号。"""
+        if self._proxy is not None:
+            return self._proxy.mapToSource(index).row()
+        return index.row()
+
     # ------------------------------------------------------------------
 
     def _on_double_click(self, index) -> None:
-        row = index.row()
+        # index 来自视图模型（可能是排序代理），映射回源模型行
+        if self._proxy is not None:
+            src = self._proxy.mapToSource(index)
+            row = src.row()
+        else:
+            row = index.row()
         if row < 0 or row >= self._model.rowCount():
             return
         data: dict[str, str] = {}

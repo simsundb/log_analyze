@@ -86,7 +86,7 @@ class ServiceTab(QWidget):
         self.refresh()
 
     def _on_url_double(self, index) -> None:
-        row = index.row()
+        row = self._calls_table.source_row_for(index)
         data = getattr(self._calls_table, "_current_rows", None)
         if not data or row >= len(data):
             return

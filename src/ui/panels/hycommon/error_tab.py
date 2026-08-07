@@ -73,7 +73,7 @@ class ErrorTab(QWidget):
         self.refresh()
 
     def _on_group_double(self, index) -> None:
-        row = index.row()
+        row = self._group_table.source_row_for(index)
         data = getattr(self._group_table, "_current_rows", None)
         if not data or row >= len(data):
             return

@@ -93,7 +93,7 @@ class FrameworkErrorTab(QWidget):
         self.refresh()
 
     def _on_double(self, index) -> None:
-        row = index.row()
+        row = self._list_table.source_row_for(index)
         data = getattr(self._list_table, "_current_rows", None)
         if not data or row >= len(data):
             return
