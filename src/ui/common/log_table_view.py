@@ -39,6 +39,8 @@ class LogTableModel(QAbstractTableModel):
         self._filters = filters or Filters()
         self._cache: dict[int, list[dict[str, Any]]] = {}
         self._total = -1  # unknown until first rowCount()
+        #: 最多显示多少行；None = 不限
+        self._limit: int | None = None
 
     # -- filter handling --------------------------------------------------
 
@@ -46,9 +48,10 @@ class LogTableModel(QAbstractTableModel):
     def filters(self) -> Filters:
         return self._filters
 
-    def set_filters(self, filters: Filters) -> None:
+    def set_filters(self, filters: Filters, limit: int | None = None) -> None:
         self.beginResetModel()
         self._filters = filters
+        self._limit = limit
         self._cache.clear()
         self._total = -1
         self.endResetModel()
@@ -66,6 +69,8 @@ class LogTableModel(QAbstractTableModel):
             return 0
         if self._total < 0:
             self._total = self._engine.count(self._filters)
+            if self._limit is not None:
+                self._total = min(self._total, self._limit)
         return self._total
 
     def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
@@ -107,10 +112,16 @@ class LogTableModel(QAbstractTableModel):
         return None
 
     def _block_containing(self, row: int) -> Optional[list[dict[str, Any]]]:
+        # 不超过 limit 限制
+        if self._limit is not None and row >= self._limit:
+            return None
         blk = row // _BLOCK
         if blk in self._cache:
             return self._cache[blk]
         off = blk * _BLOCK
+        # 分页到 limit 时截断
+        if self._limit is not None and off >= self._limit:
+            return []
         f = Filters(
             levels=self._filters.levels,
             kinds=self._filters.kinds,
@@ -123,6 +134,8 @@ class LogTableModel(QAbstractTableModel):
             order_by=self._filters.order_by,
         )
         rows = self._engine.page(f, order="ASC")
+        if self._limit is not None:
+            rows = rows[: self._limit - off]
         if not rows and off == 0:
             return []
         self._cache[blk] = rows

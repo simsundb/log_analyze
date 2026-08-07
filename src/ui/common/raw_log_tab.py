@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...storage.query_engine import QueryEngine
+from ...storage.query_engine import Filters, QueryEngine
 from .log_table_view import LogTableModel, LogTableView
 from .search_bar import SearchBar
 
@@ -30,10 +30,22 @@ _WIDTHS = {"line_no": 70, "ts": 170, "level": 60, "thread": 160, "kind": 90}
 
 
 class RawLogTab(QWidget):
+    """原始日志浏览。
+
+    默认只显示 ERROR 级别；若当前文件没有 ERROR，则回退显示最近 50 条。
+    用户可通过搜索栏切换筛选（此时按用户设置显示）。
+    """
+
+    #: 无 ERROR 时回退显示的最大条数
+    _FALLBACK_LIMIT = 50
+    #: 默认 ERROR-only 时也限制最多条数（避免太多看不过来）
+    _ERROR_LIMIT = 100
+
     def __init__(self, engine: QueryEngine, parent=None):
         super().__init__(parent)
         self.engine = engine
         self._file_ids: list[int] | None = None
+        self._default_error_only = True
         self.model = LogTableModel(engine, _COLUMNS)
         self.table = LogTableView()
         self.table.setModel(self.model)
@@ -64,9 +76,30 @@ class RawLogTab(QWidget):
     def _apply_filters(self) -> None:
         f = self.search.filters()
         f.file_ids = self._file_ids
-        self.model.set_filters(f)
+        limit = None
+        # 默认只显示 ERROR；无 ERROR 时回退到 50 条；ERROR 多时也限 100 条
+        if self._default_error_only and not self._user_has_override():
+            err_count = self.engine.count(Filters(
+                levels=["ERROR"], file_ids=self._file_ids,
+                time_start_epoch=f.time_start_epoch,
+                time_end_epoch=f.time_end_epoch,
+            ))
+            if err_count > 0:
+                f.levels = ["ERROR"]
+                limit = self._ERROR_LIMIT
+            else:
+                limit = self._FALLBACK_LIMIT
+        self.model.set_filters(f, limit=limit)
         self._count_label.setText(f"共 {self.model.rowCount():,} 条")
 
+    def _user_has_override(self) -> bool:
+        """用户是否在搜索栏设置了显式筛选（级别/关键词/时间/类型）。"""
+        return bool(
+            self.search._level_box.currentData()
+            or self.search._kind_box.currentData()
+            or self.search._keyword.text().strip()
+            or self.search._use_time.isChecked()
+        )
+
     def refresh(self) -> None:
-        self.model.refresh()
-        self._count_label.setText(f"共 {self.model.rowCount():,} 条")
+        self._apply_filters()

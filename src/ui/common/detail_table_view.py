@@ -63,6 +63,9 @@ class DetailTableView(QTableView):
         "max_latency", "threshold", "n", "count", "stack_lines",
     )
 
+    #: 全局最大展示行数（任何窗口最多 100 条）
+    _MAX_ROWS = 100
+
     def __init__(self, columns: list[tuple[str, str, int]], parent=None,
                  sortable: bool = True):
         """columns: (key, title, width)。key 为数据 dict 的字段名。"""
@@ -92,6 +95,8 @@ class DetailTableView(QTableView):
         self.doubleClicked.connect(self._on_double_click)
 
     def set_data(self, rows: list[dict[str, Any]]) -> None:
+        # 全局限制：任何窗口最多展示 100 条，避免数据过多看不过来
+        rows = rows[: self._MAX_ROWS]
         # 填充数据期间临时关闭排序，避免空行触发 lessThan
         sorting = self.isSortingEnabled()
         if sorting:
