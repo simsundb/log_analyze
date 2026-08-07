@@ -1,12 +1,16 @@
 """HyFramework 错误分析 Tab。
 
-「汇总」：统计卡片（错误总数 + 各类别计数）。
-「明细」：错误类别分布图、按 URL 聚合、按消息聚合、错误列表。
+按维度分 Tab，避免页面拥挤：
+  * 根因分析：错误类别分布 + 根因聚合（Caused by 最深层 + 触发 SQL）
+  * 错误明细：按 URL 聚合 + 错误列表（双击查看完整堆栈）
+  * 完整堆栈：双击明细后展示的完整堆栈
 """
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -36,59 +40,69 @@ class FrameworkErrorTab(QWidget):
             ("普通错误", "-"),
         ])
 
+        # ---------- 根因分析页 ----------
         self._kind_chart = ChartWidget()
-
-        # 根因聚合表（重点：Caused by 最深层根因 + 触发SQL）
         self._root_table = DetailTableView([
             ("count", "次数", 80),
-            ("root", "根因", 380),
-            ("sql", "触发SQL", 360),
+            ("root", "根因", 400),
+            ("sql", "触发SQL", 340),
         ])
 
+        root_page = QWidget()
+        rl = QVBoxLayout(root_page)
+        rl.setContentsMargins(6, 6, 6, 6)
+        rl.setSpacing(8)
+        rl.addWidget(self.cards)
+        chart_row = QHBoxLayout()
+        chart_row.addWidget(section_label("错误类别分布"), 0)
+        chart_row.addStretch(1)
+        rl.addLayout(chart_row)
+        rl.addWidget(self._kind_chart, 2)
+        rl.addWidget(section_label("🔍 错误根因聚合（Caused by 最深层 + 触发 SQL）"))
+        rl.addWidget(self._root_table, 3)
+
+        # ---------- 错误明细页 ----------
         self._url_table = DetailTableView([
             ("n", "次数", 80),
-            ("url", "URL", 480),
+            ("url", "URL", 520),
         ])
-
-        self._msg_table = DetailTableView([
-            ("count", "次数", 80),
-            ("msg", "错误消息", 480),
-        ])
-
         self._list_table = DetailTableView([
             ("ts", "时间", 150),
             ("kind", "类型", 90),
             ("req_url", "URL", 220),
             ("err_msg", "错误消息", 320),
         ])
+        self._list_table.doubleClicked.connect(self._on_double)
 
+        detail_page = QWidget()
+        dl = QVBoxLayout(detail_page)
+        dl.setContentsMargins(6, 6, 6, 6)
+        dl.setSpacing(8)
+        dl.addWidget(section_label("🎯 错误按 URL 聚合"))
+        dl.addWidget(self._url_table, 1)
+        dl.addWidget(section_label("📋 错误明细（双击查看完整堆栈）"))
+        dl.addWidget(self._list_table, 3)
+
+        # ---------- 完整堆栈页 ----------
         self._stack_table = DetailTableView([
             ("line_no", "行号", 70),
             ("message", "内容", 700),
         ])
+        stack_page = QWidget()
+        sl = QVBoxLayout(stack_page)
+        sl.setContentsMargins(6, 6, 6, 6)
+        sl.addWidget(section_label("🧾 完整堆栈（在错误明细页双击某条错误查看）"))
+        sl.addWidget(self._stack_table)
 
-        top = QHBoxLayout()
-        top.addWidget(self._kind_chart, 2)
-        right = QVBoxLayout()
-        right.addWidget(section_label("🎯 错误按 URL 聚合"))
-        right.addWidget(self._url_table)
-        top.addLayout(right, 3)
+        # 组装 Tab
+        self._tabs = QTabWidget()
+        self._tabs.addTab(root_page, "根因分析")
+        self._tabs.addTab(detail_page, "错误明细")
+        self._tabs.addTab(stack_page, "完整堆栈")
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(8)
-        lay.addWidget(self.cards)
-        lay.addWidget(section_label("🔍 错误按根因聚合（Caused by 最深层，重点）"))
-        lay.addWidget(self._root_table, 2)
-        lay.addLayout(top, 3)
-        lay.addWidget(section_label("🧩 错误按消息聚合"))
-        lay.addWidget(self._msg_table, 2)
-        lay.addWidget(section_label("📋 错误明细（双击查看完整堆栈）"))
-        lay.addWidget(self._list_table, 2)
-        lay.addWidget(section_label("🧾 完整堆栈"))
-        lay.addWidget(self._stack_table, 2)
-
-        self._list_table.doubleClicked.connect(self._on_double)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self._tabs)
 
         self.refresh()
 
@@ -99,8 +113,13 @@ class FrameworkErrorTab(QWidget):
             return
         eid = data[row].get("id")
         if eid:
-            rows = self.analyzers.error.stack(eid, limit=2000)
+            rows = self.analyzers.error.stack(eid, limit=5000)
             self._stack_table.set_data(rows)
+            # 自动切到堆栈页
+            for i in range(self._tabs.count()):
+                if self._tabs.tabText(i) == "完整堆栈":
+                    self._tabs.setCurrentIndex(i)
+                    break
 
     def refresh(self) -> None:
         s = self.analyzers.error.summary()
@@ -118,15 +137,12 @@ class FrameworkErrorTab(QWidget):
         else:
             self._kind_chart.pie([], [], "错误类别分布")
 
-        urls = self.analyzers.error.by_url(limit=20)
-        self._url_table.set_data(urls)
-
         # 根因聚合（重点）
         roots = self.analyzers.error.by_root_cause(limit=20)
         self._root_table.set_data(roots)
 
-        msgs = self.analyzers.error.by_errmsg(limit=20)
-        self._msg_table.set_data(msgs)
+        urls = self.analyzers.error.by_url(limit=20)
+        self._url_table.set_data(urls)
 
         rows = self.analyzers.error.details(limit=200)
         # 补全显示字段：优先请求URL，其次服务URL/资源URL
