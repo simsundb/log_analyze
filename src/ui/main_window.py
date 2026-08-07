@@ -93,8 +93,31 @@ class MainWindow(QMainWindow):
         act_excel = m_export.addAction("导出 Excel（待实现）")
         act_excel.triggered.connect(lambda: self._not_ready("Excel 导出"))
 
+        m_help = mb.addMenu("帮助(&H)")
+        act_help = m_help.addAction("使用手册")
+        act_help.setShortcut("F1")
+        act_help.triggered.connect(self._show_help)
+        m_help.addSeparator()
+        act_about = m_help.addAction("关于")
+        act_about.triggered.connect(self._show_about)
+
     def _not_ready(self, feature: str) -> None:
         QMessageBox.information(self, feature, f"{feature} 将在后续版本提供。")
+
+    def _show_help(self) -> None:
+        from .common.help_dialog import HelpDialog
+
+        HelpDialog(self).exec()
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            "关于",
+            f"<b>{self.APP_TITLE}</b><br><br>"
+            f"{self.APP_AUTHOR}<br><br>"
+            "基于 Python + PySide6 的日志分析工具。<br>"
+            "支持多文件并行分析、多维统计与 HTML 报告导出。",
+        )
 
     # ------------------------------------------------------------------
 
