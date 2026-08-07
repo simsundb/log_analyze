@@ -103,68 +103,88 @@ class DetailTableView(QTableView):
 class _DetailDialog(QDialog):
     """显示一行所有列完整内容的对话框。
 
-    布局：短字段用紧凑网格展示在顶部；长字段（SQL/错误/堆栈）各自占一个
-    Tab，独占最大空间，可滚动、可复制。
+    布局：短字段用紧凑网格（字段名小标签 + 值），长内容（SQL/错误/堆栈）
+    用等宽字体的只读文本框占满剩余空间。窗口尺寸按内容自适应：
+    内容少 → 小窗，内容多 → 大窗。
     """
 
-    #: 超过该长度的字段进入 Tab 页（长内容），其余走紧凑网格
+    #: 超过该长度的字段视为长内容（等宽文本框）
     _LONG_THRESHOLD = 120
+    #: 网格中每行显示的短字段对数
+    _COLS = 3
 
     def __init__(self, parent, data: dict[str, str]):
         super().__init__(parent)
         self.setWindowTitle("明细详情")
-        self.resize(900, 680)
-        self.setMinimumSize(700, 500)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
 
-        # ---- 顶部：短字段紧凑网格 ----
         short = {k: v for k, v in data.items() if len(v) <= self._LONG_THRESHOLD}
         long = {k: v for k, v in data.items() if len(v) > self._LONG_THRESHOLD}
 
+        # ---- 顶部：短字段紧凑网格 ----
         if short:
             grid = QGridLayout()
-            grid.setHorizontalSpacing(12)
-            grid.setVerticalSpacing(4)
-            row = 0
-            col = 0
-            for title, value in short.items():
-                # 每个字段：左侧标题（右对齐小字），右侧值
-                lbl_title = QLabel(title + "：")
-                lbl_title.setStyleSheet("color:#6b7078; font-size:11px;")
-                lbl_title.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                lbl_val = QLabel(value)
-                lbl_val.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                lbl_val.setWordWrap(True)
-                grid.addWidget(lbl_title, row, col * 2)
-                grid.addWidget(lbl_val, row, col * 2 + 1)
-                col += 1
-                if col >= 2:  # 每行两个字段
-                    col = 0
-                    row += 1
-            grid.setColumnStretch(1, 1)
-            grid.setColumnStretch(3, 1)
+            grid.setHorizontalSpacing(14)
+            grid.setVerticalSpacing(6)
+            n = self._COLS
+            items = list(short.items())
+            for idx, (title, value) in enumerate(items):
+                row, col = divmod(idx, n)
+                title_w = QLabel(f"<span style='color:#6b7078'>{title}</span>")
+                title_w.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                val_w = QLabel(value)
+                val_w.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                val_w.setWordWrap(True)
+                grid.addWidget(title_w, row * 2, col)
+                grid.addWidget(val_w, row * 2 + 1, col)
+            # 每列给权重，值列可伸展
+            for c in range(n):
+                grid.setColumnStretch(c, 1)
             root.addLayout(grid)
 
-        # ---- 长内容：每个字段一个 Tab，独占空间 ----
+        # ---- 长内容：等宽文本框占满剩余空间 ----
         if long:
-            tabs = QTabWidget()
-            tabs.setDocumentMode(True)
+            # 标题小标签 + 只读文本框
             for title, value in long.items():
+                title_lbl = QLabel(f"<b>{title}</b>")
+                title_lbl.setStyleSheet("color:#2b3a55; font-size:12px;")
+                root.addWidget(title_lbl)
                 txt = QPlainTextEdit()
                 txt.setPlainText(value)
                 txt.setReadOnly(True)
                 txt.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-                tabs.addTab(txt, title)
-            root.addWidget(tabs, 1)  # stretch: 长内容占满剩余空间
+                # 等宽字体
+                from PySide6.QtGui import QFont
+
+                txt.setFont(QFont("Menlo, Consolas, monospace"))
+                root.addWidget(txt, 1)
+                # 长内容之间用分隔
+                if title != list(long.keys())[-1]:
+                    root.addSpacing(2)
 
         # ---- 底部按钮 ----
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
         btn_close = QPushButton("关闭")
-        btn_close.setMinimumWidth(80)
+        btn_close.setMinimumWidth(72)
         btn_close.clicked.connect(self.accept)
         btn_row.addWidget(btn_close)
         root.addLayout(btn_row)
+
+        # 自适应尺寸：根据内容多少确定窗口大小
+        self._auto_resize(len(short), len(long))
+
+    def _auto_resize(self, n_short: int, n_long: int) -> None:
+        """根据字段数量自适应窗口尺寸。"""
+        # 短字段：每行3个，约28px/行
+        h_short = ((n_short + self._COLS - 1) // self._COLS) * 30
+        # 长内容：每个文本框至少 160px
+        h_long = n_long * 160
+        total_h = 60 + h_short + h_long + 40  # 边距+按钮
+        # 宽：长内容宽则大窗，否则紧凑
+        has_long = n_long > 0
+        w = 620 if not has_long else min(900, 480 + n_long * 140)
+        self.resize(w, max(200, min(total_h, 720)))
