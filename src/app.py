@@ -6,9 +6,14 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from .ui.main_window import MainWindow
+from .utils import app_log
 
 
 def main() -> int:
+    logger = app_log.setup_logging()
+    app_log.install_excepthook(logger)
+    logger.info("=== 日志分析工具启动 ===")
+
     app = QApplication(sys.argv)
     app.setApplicationName("资源管控中心-日志分析工具V1.0")
     app.setOrganizationName("hy")

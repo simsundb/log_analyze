@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from ..parsers.parser_registry import ParserRegistry
 from ..export import export_all, export_single
 from ..storage.query_engine import QueryEngine
+from ..utils import app_log
 from .analyze_worker import AnalyzeWorker
 from .common.progress_dialog import ProgressDialog
 from .file_panel import FilePanel
@@ -386,6 +387,7 @@ class MainWindow(QMainWindow):
         if self._progress is not None:
             self._progress.close()
             self._progress = None
+        app_log.setup_logging().error("分析失败: %s", message)
         QMessageBox.critical(self, "分析失败", message)
         self._worker = None
 
@@ -393,4 +395,5 @@ class MainWindow(QMainWindow):
         if self._worker is not None and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait(3000)
+        app_log.setup_logging().info("=== 日志分析工具退出 ===")
         super().closeEvent(event)

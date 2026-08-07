@@ -36,6 +36,13 @@ venv/
 /all_reports.zip
 /ppl2-*.html
 
+# App runtime log
+log_analyze.log
+log_analyze.log.*
+
+# Codegraph index
+.codegraph/
+
 # PyInstaller build artifacts
 /build/
 /dist/

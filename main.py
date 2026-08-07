@@ -14,6 +14,11 @@ multiprocessing.freeze_support()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# 先初始化应用日志，程序运行期的一切输出都会写入当前目录 log_analyze.log
+from src.utils import app_log
+
+app_log.setup_logging()
+
 from src.app import main
 
 if __name__ == "__main__":
