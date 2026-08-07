@@ -1,1 +1,250 @@
-# log_analyze
+# 日志分析工具
+
+基于 Python + PySide6 的日志分析桌面工具，专为解析 HyCommon 格式日志（约 5GB / 152 个文件）设计。支持多日志类型扩展、GB 级大文件流式处理、多维度分析及结果导出（HTML / Excel）。
+
+> 当前进度：**Phase 3 已完成**（并行分析 + 一文件一报告 + HTML 导出/压缩包），Phase 4 Excel 导出、索引缓存待做。
+
+---
+
+## 功能特性
+
+- 📂 **多格式扩展**：插件化解析器注册，新增日志类型只需实现 Parser + Panel，主框架零改动
+- 🚀 **高性能处理**：多进程并行解析（多文件加速 ~1.7x）+ SQLite 索引，支持 GB 级文件
+- 📊 **多维度分析**：概览 / SQL 性能 / 接口统计 / 错误分析 / 大结果集（每个维度含汇总卡片 + 明细表格 + 图表）
+- 📈 **可视化图表**：Matplotlib 嵌入式图表，类别超 10 自动聚合为「其他」，统一美观配色
+- 💾 **报告导出**：HTML 报告，单文件导出独立压缩包；导出全部为「外层压缩包含每个文件独立压缩包」的两层结构
+- 🔍 **原始日志浏览**：虚拟滚动表格，100 万行仅缓存 5 个数据块，内存有界
+- ⚡ **后台线程解析**：解析不阻塞 UI，支持中途取消
+- 📁 **一文件一报告**：多选文件并行分析，点击左侧文件查看其独立分析报告
+
+---
+
+## 安装与运行
+
+```bash
+# 使用项目自带虚拟环境（Python 3.12.13）
+source venv/bin/activate
+
+# 安装依赖
+pip install -r requirements.txt
+
+# 启动
+python main.py
+```
+
+### 依赖
+
+```
+PySide6>=6.5.0
+openpyxl>=3.1.0
+matplotlib>=3.7.0
+```
+
+---
+
+## 使用说明
+
+1. **选择日志类型**：左侧顶部下拉框（当前支持 `HyCommon`）
+2. **添加文件**：点击「添加文件」选择，支持**多选**
+3. **开始分析**：点击「开始分析」，**多进程并行解析**所选文件（多文件加速约 1.7x），后台执行带进度条
+4. **一文件一报告**：文件列表可多选，但**点击哪个文件，右侧就显示哪个文件的独立分析报告**
+5. **选择分析维度**：左侧「分析维度」勾选需要分析的维度（默认全选，可单独勾选），切换即时生效
+6. **浏览日志**：在「原始日志」Tab 中浏览，支持关键词 / 级别 / 类型 / 日期范围筛选，限定在当前文件
+7. **查看分析**：切换分析 Tab 查看各维度的汇总卡片、明细表格和图表：
+   - **分析概览**：总记录数、级别分布、消息类型分布、每小时请求量
+   - **SQL 性能**：慢 SQL Top20、耗时分布直方图、P50/P90/P95/P99 百分位、逐条 SQL 明细
+   - **接口统计**：热点接口、最慢接口、双击接口查看其 SQL 明细
+   - **错误分析**：错误类型分布、错误分组、双击查看完整堆栈
+   - **大结果集**：超过阈值的大结果集查询列表
+8. **导出报告**：
+   - **导出当前文件报告**：把当前文件的完整分析报告（HTML 含图表）打包为独立 `.zip`
+   - **导出所有文件报告**：两层压缩包——外层 `.zip` 内含每个文件一个独立 `.zip`（每个文件报告独立打包）
+
+---
+
+## 架构设计
+
+### 分层结构
+
+```
+┌─────────────────────────────────────────────┐
+│                  UI Layer                    │
+│  MainWindow → PanelManager → AnalysisPanels  │
+├─────────────────────────────────────────────┤
+│               Analysis Layer                 │
+│  Analyzers (per log type, per dimension)     │
+├─────────────────────────────────────────────┤
+│                Model Layer                   │
+│  LogEntry (base) → HyCommonEntry, ...       │
+├─────────────────────────────────────────────┤
+│               Storage Layer                  │
+│  SQLite Indexer + QueryEngine               │
+├─────────────────────────────────────────────┤
+│               Parser Layer                   │
+│  BaseParser → HyCommonParser, ...           │
+│  ParserRegistry (auto-discovery)            │
+└─────────────────────────────────────────────┘
+```
+
+### 项目目录结构
+
+```
+log_analyze/
+├── main.py                     # 入口
+├── requirements.txt
+├── hycommon/                   # 原始日志（152 个文件，约 5GB）
+└── src/
+    ├── app.py                  # QApplication + 全局样式
+    ├── models/
+    │   ├── log_entry.py        # 基类: line_no, timestamp, level, thread...
+    │   └── hycommon_entry.py   # +sql, latency, row_count, api_url...
+    ├── parsers/
+    │   ├── base_parser.py      # 抽象接口 (can_parse / parse_line / reset)
+    │   ├── parser_registry.py  # 自动发现注册
+    │   └── hycommon_parser.py  # HyCommon 解析器
+    ├── storage/
+    │   ├── indexer.py          # 并行索引到 SQLite (多进程/临时库合并/WAL)
+    │   └── query_engine.py     # 全部查询封装 + Filters
+    ├── ui/
+    │   ├── main_window.py      # 主窗口 (菜单/布局/分析管线/导出)
+    │   ├── file_panel.py       # 左侧: 类型选择 + 文件列表 + 维度 + 导出按钮
+    │   ├── panel_manager.py    # 面板生命周期管理
+    │   ├── analyze_worker.py   # 后台解析线程
+    │   ├── common/
+    │   │   ├── log_table_view.py   # 虚拟滚动表格 (分块加载)
+    │   │   ├── raw_log_tab.py      # 通用原始日志 Tab
+    │   │   ├── search_bar.py       # 筛选组件
+    │   │   ├── chart_widget.py     # Matplotlib 图表 (类别上限/美观)
+    │   │   ├── stats_cards.py      # 统计卡片
+    │   │   └── progress_dialog.py  # 进度对话框
+    │   └── panels/
+    │       ├── base_panel.py       # 抽象面板基类
+    │       ├── panel_registry.py   # 面板注册表
+    │       └── hycommon/           # HyCommon 分析面板 (5个Tab)
+    ├── analysis/
+    │   └── hycommon/           # 分析器 (sql_perf, error_stats, service_stats, time_series, large_result)
+    └── export/                 # HTML 报告导出 + 压缩包打包 (单文件/全部两级)
+```
+
+---
+
+## 性能设计
+
+| 策略 | 实现 |
+|------|------|
+| **并行解析** | `ProcessPoolExecutor` 多进程解析每个文件到独立临时库，再合并；多文件加速约 1.7x |
+| **SQLite 索引** | `WAL` 模式 + `synchronous=OFF` + 每 1 万行批量提交；ts/level/kind/error_id 建索引 |
+| **查询下推** | 筛选、聚合全部在 SQL 完成，Python 层不遍历 |
+| **虚拟滚动** | `QTableView` + 自定义模型，每 500 行一个块按需从 DB 拉取，内存有界 |
+| **错误分组** | 堆栈行继承所属 ERROR 头部的时间戳与 `error_id`，一次 JOIN 取整条堆栈 |
+| **每文件独立报告** | 多文件索引到同一库，通过 `Filters.file_ids` 限定各文件报告范围 |
+
+### 实测数据（macOS / 2×100MB 文件 / 200 万行）
+
+- 串行解析：2,016,951 条，24.9s；**并行（2 进程）14.3s，提速 1.69x**
+- 查询：全部分析查询 <100ms；深分页（offset 100 万）44ms；关键词搜索 ~211ms
+- UI：100 万行虚拟表格仅缓存 5 个数据块
+
+### 图表设计
+
+- 类别超 **10 个**自动聚合为「其他」，避免拥挤
+- 长标签自动截断（最多 14 字符），饼图用侧边图例代替重叠文字
+- 统一的色盲友好配色 + 轻量网格线，空数据安全兜底
+
+---
+
+## 扩展机制：新增日志类型（3 步）
+
+```python
+# 1. 定义 Entry（src/models/）
+@dataclass
+class NewLogEntry(LogEntry):
+    extra_field: str = ""
+
+    def extend_row(self) -> dict:  # 可选：结构化字段进扩展表
+        return {...}
+
+# 2. 实现 Parser（src/parsers/），自动注册
+@ParserRegistry.register
+class NewLogParser(BaseParser):
+    display_name = "NewLog"
+    file_patterns = ("*.log",)
+    extend_table = "newlog"
+    extend_columns = (("extra_field", "TEXT"),)
+
+    def can_parse(self, first_line: str) -> bool: ...
+    def parse_line(self, line: str, line_no: int) -> Optional[NewLogEntry]: ...
+
+# 3. 实现 Panel（src/ui/panels/newlog/），注册到面板注册表
+@register_panel("NewLog")
+class NewLogPanel(BasePanel):
+    def build_ui(self): ...   # 组装原始日志 Tab + 分析 Tab
+```
+
+主界面下拉框自动出现新类型，无需改动框架代码。
+
+---
+
+## HyCommon 日志格式参考
+
+```
+2026-08-06 11:32:04.944 [http-nio-8280-exec-1] WARN  hy.common - <消息体>
+```
+
+消息体三种模式：
+
+1. **`#M:DBCall#`**（结构化 SQL 调用，约 90%）
+   `sql:... 耗时:.., 参数:.., 数据量:.., 调用函数:.., 接口traceId:.., 接口URL:.. #M:END#`
+
+2. **大结果集警告**
+   `查询语句：... 返回的记录数过大,超过<N>！ 查询参数为：... 查询共耗时：<n>毫秒`
+
+3. **ERROR + Java 堆栈**（多行，无时间戳的续行归类为堆栈）
+
+---
+
+## 实施阶段
+
+- [x] **Phase 1: 基础框架**
+  - [x] 项目骨架 + requirements.txt
+  - [x] BaseParser + ParserRegistry + HyCommonParser
+  - [x] SQLite 流式索引层 + QueryEngine
+  - [x] 主窗口框架 + 文件加载 + 后台解析线程
+  - [x] 原始日志查看 Tab（虚拟滚动 + 搜索筛选）
+  - [x] 小 / 中 / 大文件性能验证
+- [x] **Phase 2: HyCommon 分析面板**
+  - [x] 分析器层（sql_perf / error_stats / service_stats / time_series / large_result）
+  - [x] 分析概览 Tab（级别分布、类型分布、时序曲线）
+  - [x] SQL 性能 Tab（慢 SQL TopN、耗时直方图、百分位）
+  - [x] 接口统计 Tab（URL 聚合、热点接口、单接口明细）
+  - [x] 错误分析 Tab（错误分类、分组、完整堆栈查看）
+  - [x] 大结果集 Tab
+- [x] **Phase 2.5: 并行分析 + 一文件一报告**
+  - [x] 多进程并行解析（多文件加速 ~1.7x）
+  - [x] 每文件独立分析报告（点击文件切换）
+  - [x] 分析维度可勾选（默认全选）
+  - [x] 图表优化（类别上限 10、长标签截断、统一配色）
+- [x] **Phase 3: 导出**
+  - [x] HTML 报告导出（内嵌图表）
+  - [x] 单文件报告独立压缩包
+  - [x] 导出全部：两层压缩包（外层含每文件独立压缩包）
+- [ ] **Phase 4: 完善**
+  - [ ] Excel 导出（多 sheet）
+  - [ ] 索引缓存（同一文件二次打开秒加载）
+
+---
+
+## 验证方式
+
+- 小文件（564B）验证解析正确性
+- 中等文件（3.5MB）验证分析功能
+- 大文件（~104MB）验证流式加载和内存占用
+- 多文件测试跨文件聚合分析
+- 导出 HTML / Excel 验证格式正确
+
+---
+
+## 说明
+
+- 索引文件默认生成在系统临时目录（`logidx_*.db`），应用退出时清理
+- `hycommon/` 目录为原始日志样本，不属于源码

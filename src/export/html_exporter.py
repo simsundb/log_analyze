@@ -1,0 +1,289 @@
+"""HTML 报告导出器。
+
+对单个文件生成自包含的 HTML 报告（内嵌图表为 base64 PNG），
+包含概览 / SQL 性能 / 接口统计 / 错误分析 / 大结果集五个维度的
+汇总卡片 + 明细表格。
+"""
+from __future__ import annotations
+
+import base64
+import io
+from datetime import datetime
+from typing import Any, Optional
+
+from ..analysis.hycommon import HyCommonAnalyzers
+from ..storage.query_engine import QueryEngine
+
+#: 明细表格最大行数（报告保持可读）
+_MAX_ROWS = 50
+
+
+def _fmt_num(v) -> str:
+    try:
+        return f"{v:,.0f}"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def _fmt_ms(v) -> str:
+    try:
+        return f"{v:,.0f} ms"
+    except (TypeError, ValueError):
+        return "-"
+
+
+def _chart_to_png(fig) -> str:
+    """Render a matplotlib Figure to a base64 PNG data URI."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight",
+                facecolor="white")
+    buf.seek(0)
+    data = base64.b64encode(buf.read()).decode("ascii")
+    buf.close()
+    return f"data:image/png;base64,{data}"
+
+
+def _html_table(headers: list[str], rows: list[list[Any]],
+                max_rows: int = _MAX_ROWS) -> str:
+    """Render a data table as HTML; truncate and note overflow."""
+    shown = rows[:max_rows]
+    overflow = len(rows) - len(shown)
+    head = "".join(f"<th>{h}</th>" for h in headers)
+    body = ""
+    for r in shown:
+        cells = "".join(f"<td>{_esc(str(c))}</td>" for c in r)
+        body += f"<tr>{cells}</tr>"
+    note = (
+        f'<p class="note">… 还有 {overflow} 行未显示</p>'
+        if overflow > 0 else ""
+    )
+    return f'<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{note}'
+
+
+def _esc(s: str) -> str:
+    return (
+        s.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def _card(title: str, value: str) -> str:
+    return (
+        f'<div class="card"><div class="card-title">{_esc(title)}</div>'
+        f'<div class="card-value">{_esc(value)}</div></div>'
+    )
+
+
+class HtmlExporter:
+    """Builds a self-contained HTML report for one log file."""
+
+    def __init__(self, engine: QueryEngine, file_id: int):
+        self._engine = engine
+        self._file_id = file_id
+        self._an = HyCommonAnalyzers(engine)
+        self._an.set_scope([file_id])
+
+    # ------------------------------------------------------------------
+
+    def render(self) -> str:
+        f = next((f for f in self._engine.files() if f["id"] == self._file_id), None)
+        filename = f["path"].split("/")[-1] if f else "unknown"
+        generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        sections = [
+            self._overview_section(),
+            self._sql_section(),
+            self._service_section(),
+            self._error_section(),
+            self._large_section(),
+        ]
+
+        html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>日志分析报告 - {_esc(filename)}</title>
+<style>
+    body {{ font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+           margin: 0; padding: 24px; background: #f4f5f7; color: #222; }}
+    .wrap {{ max-width: 1100px; margin: 0 auto; }}
+    h1 {{ font-size: 22px; border-bottom: 2px solid #4c72b0; padding-bottom: 8px; }}
+    h2 {{ font-size: 17px; color: #2b3a55; margin-top: 28px;
+          border-left: 4px solid #4c72b0; padding-left: 8px; }}
+    .meta {{ color: #666; font-size: 13px; margin-bottom: 8px; }}
+    .cards {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }}
+    .card {{ background: #fff; border: 1px solid #e0e3e8; border-radius: 6px;
+             padding: 10px 16px; min-width: 120px; }}
+    .card-title {{ color: #6b7078; font-size: 12px; }}
+    .card-value {{ font-size: 18px; font-weight: 600; color: #1c232c; margin-top: 4px; }}
+    table {{ width: 100%; border-collapse: collapse; background: #fff;
+             font-size: 12.5px; margin-top: 6px; }}
+    th {{ background: #4c72b0; color: #fff; padding: 6px 8px; text-align: left;
+          position: sticky; top: 0; }}
+    td {{ padding: 5px 8px; border-bottom: 1px solid #eef0f3; }}
+    tr:nth-child(even) td {{ background: #f8fafc; }}
+    td.sql {{ font-family: Menlo, Consolas, monospace; font-size: 11px;
+              word-break: break-all; max-width: 480px; }}
+    .note {{ color: #999; font-size: 12px; margin: 4px 0; }}
+    .chart {{ margin: 8px 0; }}
+    .chart img {{ max-width: 100%; border: 1px solid #e0e3e8; border-radius: 4px; }}
+    .empty {{ color: #999; font-size: 13px; padding: 8px; }}
+</style>
+</head>
+<body><div class="wrap">
+    <h1>日志分析报告</h1>
+    <div class="meta">文件：{_esc(filename)} · 生成时间：{generated}</div>
+    {''.join(sections)}
+</div></body></html>"""
+        return html
+
+    # ------------------------------------------------------------------
+    # sections
+
+    def _overview_section(self) -> str:
+        total = self._engine.count()
+        t0, t1 = self._engine.time_range()
+        t0s = datetime.fromtimestamp(t0 / 1000).strftime("%m-%d %H:%M") if t0 else "-"
+        t1s = datetime.fromtimestamp(t1 / 1000).strftime("%m-%d %H:%M") if t1 else "-"
+        err = self._an.error.summary()
+
+        cards = "".join([
+            _card("总记录数", _fmt_num(total)),
+            _card("时间范围", f"{t0s} ~ {t1s}"),
+            _card("错误数", _fmt_num(err["total"])),
+            _card("堆栈行数", _fmt_num(err["stack_lines"])),
+        ])
+
+        # level chart
+        chart_html = ""
+        levels = self._engine.level_counts()
+        if levels:
+            chart_html = self._chart(levels)
+
+        return f"<h2>概览</h2><div class='cards'>{cards}</div>{chart_html}"
+
+    def _sql_section(self) -> str:
+        s = self._an.sql.summary()
+        cards = "".join([
+            _card("SQL 调用", _fmt_num(s["total_calls"])),
+            _card("平均耗时", _fmt_ms(s["avg_latency"])),
+            _card("最大耗时", _fmt_ms(s["max_latency"])),
+            _card("P95", _fmt_ms(s["p95"])),
+            _card("P99", _fmt_ms(s["p99"])),
+            _card("总返回行数", _fmt_num(s["total_rows"])),
+        ])
+
+        hist = self._an.sql.latency_histogram()
+        hist_html = self._chart(hist) if hist else ""
+
+        slow = self._an.sql.slow_sql(limit=_MAX_ROWS)
+        slow_rows = [
+            [_fmt_ms(r["max_latency"]), _fmt_num(r["calls"]),
+             r["sql"][:160]]
+            for r in slow
+        ]
+        table = _html_table(["最大耗时", "调用次数", "SQL 语句"], slow_rows)
+
+        details = self._an.sql.details(limit=_MAX_ROWS)
+        det_rows = [
+            [r["ts"], _fmt_ms(r["latency"]), _fmt_num(r["row_count"]),
+             r["api_url"], r["call_func"]]
+            for r in details
+        ]
+        det_table = _html_table(
+            ["时间", "耗时", "数据量", "接口URL", "调用函数"], det_rows
+        )
+
+        return (
+            f"<h2>SQL 性能</h2><div class='cards'>{cards}</div>"
+            f"<div class='chart'>{hist_html}</div>"
+            f"<h3>慢 SQL Top</h3>{table}"
+            f"<h3>SQL 调用明细</h3>{det_table}"
+        )
+
+    def _service_section(self) -> str:
+        s = self._an.service.summary()
+        cards = "".join([
+            _card("接口总数", _fmt_num(s["total_urls"])),
+            _card("总调用", _fmt_num(s["total_calls"])),
+            _card("平均耗时", _fmt_ms(s["overall_avg_latency"])),
+            _card("最大耗时", _fmt_ms(s["max_latency"])),
+        ])
+
+        urls = self._an.service.by_calls(limit=_MAX_ROWS)
+        url_rows = [
+            [_fmt_num(r["calls"]), _fmt_ms(r["avg_latency"]),
+             _fmt_ms(r["max_latency"]), r["url"]]
+            for r in urls
+        ]
+        table = _html_table(
+            ["调用次数", "平均耗时", "最大耗时", "接口 URL"], url_rows
+        )
+
+        chart_html = self._chart(
+            [(r["url"], r["calls"]) for r in urls]
+        ) if urls else ""
+
+        return (
+            f"<h2>接口统计</h2><div class='cards'>{cards}</div>"
+            f"<div class='chart'>{chart_html}</div>{table}"
+        )
+
+    def _error_section(self) -> str:
+        s = self._an.error.summary()
+        cards = "".join([
+            _card("错误总数", _fmt_num(s["total"])),
+            _card("堆栈行数", _fmt_num(s["stack_lines"])),
+        ])
+
+        by_type = self._an.error.by_type(limit=10)
+        type_rows = [[_fmt_num(r["count"]), r["type"], r["sample"][:120]]
+                     for r in by_type]
+        type_table = _html_table(["次数", "错误类型", "示例"], type_rows)
+
+        chart_html = self._chart(
+            [(r["type"], r["count"]) for r in by_type]
+        ) if by_type else ""
+
+        groups = self._an.error.groups(limit=10)
+        grp_rows = [[_fmt_num(r["stack_lines"]), r["ts"],
+                     r["message"][:120]] for r in groups]
+        grp_table = _html_table(["堆栈行数", "时间", "错误消息"], grp_rows)
+
+        return (
+            f"<h2>错误分析</h2><div class='cards'>{cards}</div>"
+            f"<div class='chart'>{chart_html}</div>"
+            f"<h3>错误类型</h3>{type_table}"
+            f"<h3>错误分组</h3>{grp_table}"
+        )
+
+    def _large_section(self) -> str:
+        s = self._an.large.summary()
+        cards = "".join([
+            _card("大结果集数", _fmt_num(s["total"])),
+            _card("最大行数", _fmt_num(s["max_rows"])),
+            _card("累计行数", _fmt_num(s["total_rows"])),
+        ])
+        rows = self._an.large.details(limit=_MAX_ROWS)
+        tbl_rows = [[r["ts"], r["message"][:200]] for r in rows]
+        table = _html_table(["时间", "警告消息"], tbl_rows)
+        return f"<h2>大结果集</h2><div class='cards'>{cards}</div>{table}"
+
+    # ------------------------------------------------------------------
+
+    def _chart(self, data) -> str:
+        """Render (label, value) pairs into a PNG data-URI chart."""
+        from ..ui.common.chart_widget import ChartWidget
+
+        labels = [str(d[0]) for d in data]
+        values = [d[1] for d in data]
+        # prefer pie for few categories, bar otherwise
+        cw = ChartWidget()
+        if len(labels) <= 6:
+            cw.pie(labels, values)
+        else:
+            cw.bar(labels, values)
+        cw.canvas.draw()
+        return f"<img src='{_chart_to_png(cw.figure)}' alt='chart'>"

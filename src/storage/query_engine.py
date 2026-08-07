@@ -17,6 +17,8 @@ class Filters:
 
     levels: Optional[list[str]] = None
     kinds: Optional[list[str]] = None
+    #: restrict to specific file ids (from the ``files`` table); None = all
+    file_ids: Optional[list[int]] = None
     time_start_epoch: Optional[int] = None
     time_end_epoch: Optional[int] = None
     keyword: str = ""
@@ -33,6 +35,7 @@ class Filters:
         return bool(
             self.levels
             or self.kinds
+            or self.file_ids
             or self.time_start_epoch is not None
             or self.time_end_epoch is not None
             or self.keyword
@@ -40,38 +43,46 @@ class Filters:
         )
 
 
-def _where(f: Filters) -> tuple[str, list[Any]]:
+def _where(f: Filters, prefix: str = "") -> tuple[str, list[Any]]:
+    """Build WHERE from filters. ``prefix`` qualifies column names (e.g. "e.")
+    for queries that join entries and need disambiguation."""
     clauses: list[str] = []
     params: list[Any] = []
     if f.levels:
-        clauses.append("level IN (" + ",".join("?" * len(f.levels)) + ")")
+        clauses.append(f"{prefix}level IN (" + ",".join("?" * len(f.levels)) + ")")
         params.extend(f.levels)
     if f.kinds:
-        clauses.append("kind IN (" + ",".join("?" * len(f.kinds)) + ")")
+        clauses.append(f"{prefix}kind IN (" + ",".join("?" * len(f.kinds)) + ")")
         params.extend(f.kinds)
+    if f.file_ids:
+        clauses.append(f"{prefix}file_id IN (" + ",".join("?" * len(f.file_ids)) + ")")
+        params.extend(f.file_ids)
     if f.time_start_epoch is not None:
-        clauses.append("ts_epoch >= ?")
+        clauses.append(f"{prefix}ts_epoch >= ?")
         params.append(f.time_start_epoch)
     if f.time_end_epoch is not None:
-        clauses.append("ts_epoch < ?")
+        clauses.append(f"{prefix}ts_epoch < ?")
         params.append(f.time_end_epoch)
     if f.keyword:
-        clauses.append("(message LIKE ? OR raw LIKE ?)")
+        clauses.append(f"({prefix}message LIKE ? OR {prefix}raw LIKE ?)")
         params.append(f"%{f.keyword}%")
         params.append(f"%{f.keyword}%")
     if f.message_like:
-        clauses.append("message LIKE ?")
+        clauses.append(f"{prefix}message LIKE ?")
         params.append(f.message_like)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     return where, params
 
 
-def _where_ext(f: Filters, extra: str) -> tuple[str, list[Any]]:
+def _where_ext(
+    f: Filters, extra: str, prefix: str = ""
+) -> tuple[str, list[Any]]:
     """Combined WHERE for queries that add a mandatory extra clause.
 
     ``extra`` must not contain the word WHERE (e.g. ``"e.kind='dbcall'"``).
+    ``prefix`` qualifies filter columns for joined queries.
     """
-    where, params = _where(f)
+    where, params = _where(f, prefix=prefix)
     if where:
         return f"{where} AND {extra}", params
     return f" WHERE {extra}", params
@@ -120,10 +131,13 @@ class QueryEngine:
                 )
             ]
 
-    def time_range(self) -> tuple[Optional[int], Optional[int]]:
+    def time_range(self, filters: Optional[Filters] = None) -> tuple[Optional[int], Optional[int]]:
+        f = filters or Filters()
+        where, params = _where(f)
         with self._conn() as c:
             row = c.execute(
-                "SELECT MIN(ts_epoch), MAX(ts_epoch) FROM entries"
+                f"SELECT MIN(ts_epoch), MAX(ts_epoch) FROM entries{where}",
+                params,
             ).fetchone()
         return row[0], row[1]
 
@@ -134,6 +148,18 @@ class QueryEngine:
     def file_count(self) -> int:
         with self._conn() as c:
             return c.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+
+    def files(self) -> list[dict[str, Any]]:
+        """List all indexed files with their id, path, size and entry count."""
+        with self._conn() as c:
+            return [
+                dict(r)
+                for r in c.execute(
+                    "SELECT f.id, f.path, f.size, COUNT(e.id) AS entries "
+                    "FROM files f LEFT JOIN entries e ON e.file_id = f.id "
+                    "GROUP BY f.id ORDER BY f.path"
+                )
+            ]
 
     # --------------------------------------------------------------
     # Raw browsing
@@ -325,7 +351,8 @@ class QueryEngine:
     def error_groups(self, filters: Optional[Filters] = None, limit: int = 100) -> list[dict[str, Any]]:
         """Group ERROR entries by their first message line + count stacks."""
         f = filters or Filters()
-        where, params = _where_ext(f, "e.kind='error'")
+        # self-join means filter columns must be qualified on e
+        where, params = _where_ext(f, "e.kind='error'", prefix="e.")
         sql = (
             "SELECT e.id, e.ts, e.message, COUNT(s.id) AS stack_lines "
             "FROM entries e LEFT JOIN entries s ON s.error_id = e.id "

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import tempfile
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -63,12 +65,15 @@ class IndexResult:
 
 
 class Indexer:
-    def __init__(self, db_path: str, parser: BaseParser):
+    def __init__(self, db_path: str, parser_cls: type):
+        """``parser_cls`` is the parser *class*; each worker thread instantiates
+        its own copy (parsers are stateful and not thread-safe)."""
         self.db_path = db_path
-        self.parser = parser
+        self.parser_cls = parser_cls
         self._cancel = False
-        self._extend_table = getattr(parser, "extend_table", "")
-        self._extend_cols = list(getattr(parser, "extend_columns", ()))
+        self._last_error: str | None = None
+        self._extend_table = getattr(parser_cls, "extend_table", "")
+        self._extend_cols = list(getattr(parser_cls, "extend_columns", ()))
 
     def cancel(self) -> None:
         self._cancel = True
@@ -79,32 +84,148 @@ class Indexer:
         self,
         file_paths: list[str],
         progress: Optional[Callable[[int, int], None]] = None,
+        max_workers: int = 0,
     ) -> IndexResult:
-        """Index all files. ``progress(current_file_index, total_files)`` is
-        invoked before each file is processed. Returns a summary.
+        """Index all files, parsing in parallel.
+
+        Each file is parsed by its own worker thread into a private temporary
+        DB, then all temp DBs are merged into :attr:`db_path`. This keeps
+        SQLite writes conflict-free while parallelising the CPU-heavy parse.
+
+        ``max_workers`` defaults to min(4, cpu_count). Set to 1 to disable
+        parallelism (useful for small files where thread overhead dominates).
         """
         self._cancel = False
         os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+
+        n = len(file_paths)
+        if max_workers <= 0:
+            import multiprocessing
+
+            max_workers = max(1, min(4, multiprocessing.cpu_count()))
+        max_workers = min(max_workers, n) if n else 1
+
+        # temp per-file dbs
+        tmp_dbs: list[str] = []
+        for i in range(n):
+            fd, tmp = tempfile.mkstemp(suffix=".db", prefix="logtmp_")
+            os.close(fd)
+            tmp_dbs.append(tmp)
+
+        result = IndexResult()
+        done = 0
+
+        try:
+            # ProcessPool gives real parallelism for the GIL-bound parsing
+            # (each worker process has its own GIL and parser instance).
+            # Threads don't speed up pure-Python regex parsing.
+            pool_cls = ThreadPoolExecutor if max_workers == 1 else ProcessPoolExecutor
+            with pool_cls(max_workers=max_workers) as pool:
+                futs = {
+                    pool.submit(
+                        _parse_file_task,
+                        self.parser_cls,
+                        self._extend_table,
+                        self._extend_cols,
+                        file_paths[i],
+                        tmp_dbs[i],
+                    ): i
+                    for i in range(n)
+                }
+                for fut in futs:
+                    i = futs[fut]
+                    path = file_paths[i]
+                    if progress:
+                        done += 1
+                        progress(done, n, path)
+                    try:
+                        ins, err, skp = fut.result()
+                    except Exception as exc:
+                        ins, err, skp = 0, 0, 0
+                        self._last_error = f"{path}: {exc}"
+                    result.files.append(path)
+                    result.entries += ins
+                    result.errors += err
+                    result.skipped += skp
+                    if self._cancel:
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        break
+
+            # merge temp dbs into the main db
+            if not self._cancel:
+                self._merge(tmp_dbs)
+        finally:
+            for tmp in tmp_dbs:
+                for suf in ("", "-wal", "-shm"):
+                    p = tmp + suf
+                    if os.path.exists(p):
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
+        return result
+
+    # ------------------------------------------------------------------
+
+    def _merge(self, tmp_dbs: list[str]) -> None:
+        """Create the main DB and merge each temp DB's tables into it.
+
+        Entries keep their original ``file_id`` (sequential per temp db in
+        file order), so per-file scoping works after the merge.
+        """
         conn = sqlite3.connect(self.db_path)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=OFF")
-            conn.execute("PRAGMA cache_size=-65536")  # 64MB page cache
+            conn.execute("PRAGMA cache_size=-65536")
             conn.executescript(_SCHEMA)
             self._ensure_extend_table(conn)
-
-            result = IndexResult()
-            for i, path in enumerate(file_paths):
-                if self._cancel:
-                    break
-                if progress:
-                    progress(i, len(file_paths))
-                result.files.append(path)
-                r = self._index_one(conn, path)
-                result.entries += r[0]
-                result.errors += r[1]
-                result.skipped += r[2]
-            return result
+            for tmp in tmp_dbs:
+                if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
+                    continue
+                try:
+                    conn.execute("ATTACH DATABASE ? AS src", (tmp,))
+                    # assign a fresh global file_id for this temp db
+                    src_file = conn.execute(
+                        "SELECT id, path, size, parser_name FROM src.files "
+                        "ORDER BY id LIMIT 1"
+                    ).fetchone()
+                    if src_file is None:
+                        continue
+                    _old_id, path, size, parser_name = src_file
+                    cur = conn.execute(
+                        "INSERT INTO files (path, size, parser_name) VALUES (?,?,?)",
+                        (path, size, parser_name),
+                    )
+                    new_file_id = cur.lastrowid
+                    conn.execute(
+                        "INSERT INTO entries "
+                        "(file_id, line_no, ts, ts_epoch, level, thread, "
+                        "logger, kind, message, raw, error_id) "
+                        "SELECT ?, line_no, ts, ts_epoch, level, thread, "
+                        "logger, kind, message, raw, error_id FROM src.entries "
+                        "WHERE file_id = ?",
+                        (new_file_id, _old_id),
+                    )
+                    if self._extend_table:
+                        # map src entry ids to new main-db entry ids via the
+                        # unique (file_id, line_no) key
+                        cols = ", ".join(c for c, _ in self._extend_cols)
+                        conn.execute(
+                            f"INSERT INTO {self._extend_table} "
+                            f"(entry_id, {cols}) "
+                            f"SELECT e.id, d.{cols} "
+                            f"FROM src.{self._extend_table} d "
+                            f"JOIN src.entries se ON se.id = d.entry_id "
+                            f"JOIN entries e ON e.file_id = ? "
+                            f"AND e.line_no = se.line_no "
+                            f"WHERE se.file_id = ?",
+                            (new_file_id, _old_id),
+                        )
+                    conn.commit()
+                finally:
+                    conn.execute("DETACH DATABASE src")
+                conn.commit()
         finally:
             conn.close()
 
@@ -121,10 +242,61 @@ class Indexer:
             f"(entry_id INTEGER PRIMARY KEY REFERENCES entries(id), {cols})"
         )
 
-    def _index_one(
-        self, conn: sqlite3.Connection, path: str
-    ) -> tuple[int, int, int]:
-        self.parser.reset()
+
+def _parse_file_task(
+    parser_cls: type,
+    extend_table: str,
+    extend_cols: list,
+    path: str,
+    tmp_db: str,
+) -> tuple[int, int, int]:
+    """Module-level task for ProcessPoolExecutor (must be picklable).
+
+    Parses one file into a private temp DB, returning (entries, errors,
+    skipped). Each process gets its own parser instance and GIL.
+    """
+    worker = _FileWorker(parser_cls, extend_table, extend_cols)
+    return worker.parse_to_db(path, tmp_db)
+
+
+class _FileWorker:
+    """Parses a single file into its own temp DB (called from a pool thread).
+
+    Each worker owns its SQLite connection and parser instance, so parsing
+    and writing for different files run in parallel with no lock contention.
+    The main DB is assembled afterwards by :meth:`Indexer._merge`.
+    """
+
+    def __init__(self, parser_cls: type, extend_table: str, extend_cols: list):
+        self._parser = parser_cls()
+        self._extend_table = extend_table
+        self._extend_cols = extend_cols
+
+    def parse_to_db(self, path: str, db_path: str) -> tuple[int, int, int]:
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=OFF")
+            self._schema(conn)
+            self._ensure_extend_table(conn)
+            return self._index_one(conn, path)
+        finally:
+            conn.close()
+
+    def _schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(_SCHEMA)
+
+    def _ensure_extend_table(self, conn: sqlite3.Connection) -> None:
+        if not self._extend_table or not self._extend_cols:
+            return
+        cols = ", ".join(f"{name} {typ}" for name, typ in self._extend_cols)
+        conn.execute(
+            f"CREATE TABLE IF NOT EXISTS {self._extend_table} "
+            f"(entry_id INTEGER PRIMARY KEY REFERENCES entries(id), {cols})"
+        )
+
+    def _index_one(self, conn: sqlite3.Connection, path: str) -> tuple[int, int, int]:
+        self._parser.reset()
         cur = conn.cursor()
         file_id = self._file_id(cur, path)
 
@@ -132,19 +304,15 @@ class Indexer:
         errors = 0
         skipped = 0
         current_error_id: Optional[int] = None
-        #: (ts_raw, ts_epoch) of the current error headline, inherited by its
-        #: stack lines so they sort chronologically adjacent to the error.
         current_error_ts: Optional[tuple[Optional[str], Optional[int]]] = None
         line_no = 0
         batch = 0
 
         with open(path, encoding="utf-8", errors="replace") as fh:
             for raw_line in fh:
-                if self._cancel:
-                    break
                 line_no += 1
                 line = raw_line.rstrip("\n").rstrip("\r")
-                entry = self.parser.parse_line(line, line_no)
+                entry = self._parser.parse_line(line, line_no)
                 if entry is None:
                     skipped += 1
                     continue
@@ -156,8 +324,6 @@ class Indexer:
                     cur, file_id, entry, current_error_id
                 )
                 if entry.kind == "error":
-                    # group leader: point its own row at itself so
-                    # ``WHERE error_id = X`` returns headline + stack
                     cur.execute(
                         "UPDATE entries SET error_id=? WHERE id=?",
                         (entry_id, entry_id),
@@ -194,9 +360,6 @@ class Indexer:
             ts_raw = entry.timestamp_raw
 
         kind = getattr(entry, "kind", "") or "plain"
-        # For stack-line continuations the current ERROR headline's id is
-        # written immediately; the caller re-points it after insert so the
-        # group always lands on the headline's own row id.
         group_id = current_error_id
 
         cur.execute(

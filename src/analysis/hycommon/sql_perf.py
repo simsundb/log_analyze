@@ -1,0 +1,165 @@
+"""SQL 性能分析器：慢 SQL 排行、耗时分布、接口/函数聚合。
+
+每个查询都返回「汇总」(summary) + 「明细」(details) 两部分，
+供界面 Tab 直接渲染。所有聚合在 SQLite 完成，Python 层不做遍历。
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from ...storage.query_engine import Filters, QueryEngine
+
+# SQL 归一化：把字面量（数字、引号字符串）替换为占位符，
+# 让同一条 SQL 的不同参数变体聚合到一组。
+_STR_LIT = re.compile(r"'[^']*'")
+_NUM_LIT = re.compile(r"\b\d+\b")
+
+
+def normalize_sql(sql: str) -> str:
+    s = _STR_LIT.sub("?", sql)
+    s = _NUM_LIT.sub("?", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _join_where(f: Filters) -> tuple[str, list[Any]]:
+    """公共 WHERE：JOIN entries 后叠加用户筛选（文件/级别/时间/关键词）。"""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if f.file_ids:
+        clauses.append("e.file_id IN (" + ",".join("?" * len(f.file_ids)) + ")")
+        params.extend(f.file_ids)
+    if f.levels:
+        clauses.append("e.level IN (" + ",".join("?" * len(f.levels)) + ")")
+        params.extend(f.levels)
+    if f.time_start_epoch is not None:
+        clauses.append("e.ts_epoch >= ?")
+        params.append(f.time_start_epoch)
+    if f.time_end_epoch is not None:
+        clauses.append("e.ts_epoch < ?")
+        params.append(f.time_end_epoch)
+    if f.keyword:
+        clauses.append("d.sql LIKE ?")
+        params.append(f"%{f.keyword}%")
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    return where, params
+
+
+class SqlPerfAnalyzer:
+    def __init__(self, engine: QueryEngine):
+        self._engine = engine
+        self._file_ids: list[int] | None = None
+
+    def set_scope(self, file_ids: list[int] | None) -> None:
+        """Restrict subsequent queries to specific files (None = all)."""
+        self._file_ids = file_ids
+
+    def _scope(self, f: Filters | None) -> Filters:
+        f = f or Filters()
+        if self._file_ids:
+            f.file_ids = self._file_ids
+        return f
+
+    # ------------------------------------------------------------------
+    # 汇总
+
+    def summary(self, filters: Filters | None = None) -> dict[str, Any]:
+        """总体指标：SQL 调用数、平均/最大耗时、总返回行数、百分位。"""
+        f = self._scope(filters)
+        s = self._engine.sql_summary(f)
+        pcts = self._engine.latency_percentiles(f)
+        pct_map = {p: v for p, v in pcts}
+        return {
+            "total_calls": s.get("n", 0),
+            "avg_latency": s.get("avg_latency", 0),
+            "max_latency": s.get("max_latency", 0),
+            "total_rows": s.get("total_rows", 0),
+            "p50": pct_map.get(50, -1),
+            "p90": pct_map.get(90, -1),
+            "p95": pct_map.get(95, -1),
+            "p99": pct_map.get(99, -1),
+        }
+
+    def slow_sql(self, filters: Filters | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        """慢 SQL 排行：按归一化 SQL 聚合，统计次数/平均/最大耗时。
+
+        （归一化在 Python 层按 `d.sql` 做，因为 SQLite 内做正则成本高；
+         SQL 行数通常远小于 entries 总数，这里先按原始 sql 聚合，再合并。）
+        """
+        f = self._scope(filters)
+        where, params = _join_where(f)
+        sql = (
+            "SELECT d.sql, COUNT(*) calls, "
+            "COALESCE(AVG(d.latency),0) avg_latency, "
+            "COALESCE(MAX(d.latency),0) max_latency, "
+            "COALESCE(SUM(d.row_count),0) total_rows "
+            "FROM entries e JOIN hycommon d ON d.entry_id = e.id "
+            f"{where} AND d.latency >= 0 "
+            "GROUP BY d.sql ORDER BY max_latency DESC"
+        )
+        with self._engine._conn() as c:
+            rows = [dict(r) for r in c.execute(sql, params)]
+
+        # 归一化合并：把同一 SQL 不同参数合并为一组
+        merged: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            key = normalize_sql(r["sql"])
+            if key in merged:
+                m = merged[key]
+                m["calls"] += r["calls"]
+                m["total_rows"] += r["total_rows"]
+                m["max_latency"] = max(m["max_latency"], r["max_latency"])
+                # 平均耗时按调用次数加权
+                m["avg_latency"] = (
+                    m["avg_latency"] * (m["calls"] - r["calls"])
+                    + r["avg_latency"] * r["calls"]
+                ) / m["calls"] if m["calls"] else 0
+                m["sql"] = key
+                m["sample"] = m.get("sample") or r["sql"]
+            else:
+                merged[key] = {
+                    "sql": key,
+                    "sample": r["sql"],
+                    "calls": r["calls"],
+                    "avg_latency": r["avg_latency"],
+                    "max_latency": r["max_latency"],
+                    "total_rows": r["total_rows"],
+                }
+        return sorted(merged.values(), key=lambda x: x["max_latency"], reverse=True)[:limit]
+
+    def latency_histogram(self, filters: Filters | None = None) -> list[tuple[str, int]]:
+        """耗时分布直方图（毫秒分桶）。"""
+        f = self._scope(filters)
+        where, params = _join_where(f)
+        sql = (
+            "SELECT "
+            "CASE "
+            "  WHEN d.latency < 10 THEN '0-10ms' "
+            "  WHEN d.latency < 50 THEN '10-50ms' "
+            "  WHEN d.latency < 100 THEN '50-100ms' "
+            "  WHEN d.latency < 500 THEN '100-500ms' "
+            "  WHEN d.latency < 1000 THEN '500ms-1s' "
+            "  WHEN d.latency < 5000 THEN '1-5s' "
+            "  ELSE '>5s' END AS bucket, COUNT(*) n "
+            "FROM entries e JOIN hycommon d ON d.entry_id = e.id "
+            f"{where} AND d.latency >= 0 "
+            "GROUP BY bucket ORDER BY MIN(d.latency)"
+        )
+        with self._engine._conn() as c:
+            return [(r["bucket"], r["n"]) for r in c.execute(sql, params)]
+
+    # ------------------------------------------------------------------
+    # 明细
+
+    def details(self, filters: Filters | None = None, limit: int = 500) -> list[dict[str, Any]]:
+        """明细：最近 N 条 SQL 调用（含 SQL/耗时/行数/函数/URL/traceId）。"""
+        return self._engine.sql_latency_rows(self._scope(filters), min_latency=0, limit=limit)
+
+    def by_url(self, filters: Filters | None = None, limit: int = 30) -> list[dict[str, Any]]:
+        """接口聚合（按 URL）。"""
+        return self._engine.top_urls(self._scope(filters), limit=limit)
+
+    def by_func(self, filters: Filters | None = None, limit: int = 30) -> list[dict[str, Any]]:
+        """函数聚合（按调用函数）。"""
+        return self._engine.top_funcs(self._scope(filters), limit=limit)

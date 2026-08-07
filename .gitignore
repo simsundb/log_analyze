@@ -16,8 +16,8 @@ venv/
 .vscode/
 *.iml
 
-# Log data (large, not source)
-hycommon/
+# Log data (large, not source) - root hycommon/ only
+/hycommon/
 
 # SQLite index
 *.db
@@ -29,3 +29,8 @@ hycommon/
 
 # Temp
 *.log.tmp
+
+# Export artifacts (root-level generated reports)
+/ppl2-*_report.zip
+/all_reports.zip
+/ppl2-*.html

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import tempfile
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..parsers.parser_registry import ParserRegistry
+from ..export import export_all, export_single
 from ..storage.query_engine import QueryEngine
 from .analyze_worker import AnalyzeWorker
 from .common.progress_dialog import ProgressDialog
@@ -39,7 +40,18 @@ class MainWindow(QMainWindow):
         self._file_panel = FilePanel()
         self._file_panel.analyze_requested.connect(self._start_analysis)
         self._file_panel.type_changed.connect(self._on_type_changed)
+        self._file_panel.file_selection_changed.connect(self._on_file_selection)
+        self._file_panel.dimensions_changed.connect(self._on_dimensions_changed)
+        self._file_panel.export_current_requested.connect(self._export_current)
+        self._file_panel.export_all_requested.connect(self._export_all)
         self._file_panel.set_log_types(self._parser_types)
+        self._file_panel.set_dimensions([
+            ("overview", "分析概览", True),
+            ("sql", "SQL 性能", True),
+            ("service", "接口统计", True),
+            ("error", "错误分析", True),
+            ("large", "大结果集", True),
+        ])
 
         self._panel_manager = PanelManager()
 
@@ -70,10 +82,12 @@ class MainWindow(QMainWindow):
         act_quit.triggered.connect(QApplication.quit)
 
         m_export = mb.addMenu("导出(&E)")
-        # Phase 3 wires real exporters; placeholders keep the menu discoverable.
-        act_html = m_export.addAction("导出 HTML 报告...")
-        act_html.triggered.connect(lambda: self._not_ready("HTML 导出"))
-        act_excel = m_export.addAction("导出 Excel...")
+        act_html = m_export.addAction("导出当前文件报告...")
+        act_html.triggered.connect(self._export_current)
+        act_all = m_export.addAction("导出所有文件报告...")
+        act_all.triggered.connect(self._export_all)
+        m_export.addSeparator()
+        act_excel = m_export.addAction("导出 Excel（待实现）")
         act_excel.triggered.connect(lambda: self._not_ready("Excel 导出"))
 
     def _not_ready(self, feature: str) -> None:
@@ -84,6 +98,49 @@ class MainWindow(QMainWindow):
     def _on_type_changed(self, name: str) -> None:
         if self._engine is not None:
             self._panel_manager.show_parser(name)
+
+    def _on_file_selection(self, file_id: int) -> None:
+        if self._engine is not None:
+            self._panel_manager.set_file_scope(file_id)
+            self._update_status()
+
+    def _on_dimensions_changed(self) -> None:
+        """Rebuild the panel with the selected dimensions, keeping scope."""
+        if self._engine is None:
+            return
+        parser_name = self._file_panel.current_type()
+        self._panel_manager.set_engine(self._engine)  # resets stack
+        self._panel_manager.show_parser(parser_name)
+        self._apply_dimensions()
+        self._on_file_selection(self._file_panel.current_file_id())
+
+    def _apply_dimensions(self) -> None:
+        """Hide analysis tabs not selected in the left panel."""
+        panel = self._panel_manager.currentWidget()
+        if not hasattr(panel, "_tabs"):
+            return
+        dims = self._file_panel.enabled_dimensions()
+        mapping = {
+            "overview": "分析概览",
+            "sql": "SQL 性能",
+            "service": "接口统计",
+            "error": "错误分析",
+            "large": "大结果集",
+        }
+        keep = {mapping[k] for k in dims}
+        to_remove = []
+        for i in range(panel._tabs.count()):
+            label = panel._tabs.tabText(i)
+            if label != "原始日志" and label not in keep:
+                to_remove.append(i)
+        removed = []
+        for i in sorted(to_remove, reverse=True):
+            w = panel._tabs.widget(i)
+            panel._tabs.removeTab(i)
+            if w is not None:
+                removed.append(w)
+        for w in removed:
+            w.deleteLater()
 
     def _start_analysis(self) -> None:
         files = self._file_panel.selected_files()
@@ -101,9 +158,8 @@ class MainWindow(QMainWindow):
         os.close(fd)
         self._db_path = db_path
 
-        parser = parser_cls()
-        self._worker = AnalyzeWorker(db_path, parser, files)
-        self._worker.file_started.connect(self._on_file_started)
+        self._worker = AnalyzeWorker(db_path, parser_cls, files)
+        self._worker.file_done.connect(self._on_file_done)
         self._worker.finished_ok.connect(self._on_finished)
         self._worker.failed.connect(self._on_failed)
 
@@ -113,7 +169,7 @@ class MainWindow(QMainWindow):
 
         self._worker.start()
 
-    def _on_file_started(self, cur: int, total: int, name: str) -> None:
+    def _on_file_done(self, cur: int, total: int, name: str) -> None:
         if self._progress is not None:
             self._progress.set_file_progress(cur, total, name)
 
@@ -128,13 +184,133 @@ class MainWindow(QMainWindow):
         self._panel_manager.set_engine(self._engine)
         self._panel_manager.show_parser(parser_name)
 
+        # map loaded paths to their file ids so per-file reports work
+        id_map = {}
+        for f in self._engine.files():
+            id_map[f["path"]] = f["id"]
+        self._file_panel.set_file_ids(id_map)
+
+        self._apply_dimensions()
+        self._on_file_selection(self._file_panel.current_file_id())
+        self._update_status()
+        self._file_panel._export_current_btn.setEnabled(True)
+        self._file_panel._export_all_btn.setEnabled(True)
+        self._worker = None
+
+    def _export_current(self) -> None:
+        """导出当前选中文件的报告为独立 zip。"""
+        if self._engine is None:
+            QMessageBox.warning(self, "提示", "请先分析日志。")
+            return
+        fid = self._file_panel.current_file_id()
+        if fid < 0:
+            QMessageBox.warning(self, "提示", "请先在文件列表中选择一个文件。")
+            return
+        info = next((f for f in self._engine.files() if f["id"] == fid), None)
+        if info is None:
+            return
+        default_name = info["path"].split("/")[-1].rsplit(".log", 1)[0] + "_report.zip"
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "导出当前文件报告", default_name, "压缩包 (*.zip)"
+        )
+        if not dest:
+            return
+        if not dest.endswith(".zip"):
+            dest += ".zip"
+        self._run_export(lambda: export_single(self._engine, fid, dest),
+                         f"报告已导出：{dest}")
+
+    def _export_all(self) -> None:
+        """导出所有已分析文件的报告，两层压缩包。"""
+        if self._engine is None or self._engine.file_count() == 0:
+            QMessageBox.warning(self, "提示", "请先分析日志。")
+            return
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "导出所有文件报告", "all_reports.zip", "压缩包 (*.zip)"
+        )
+        if not dest:
+            return
+        if not dest.endswith(".zip"):
+            dest += ".zip"
+        self._run_export(lambda: export_all(self._engine, dest),
+                         f"全部报告已导出：{dest}")
+
+    def _run_export(self, fn, done_msg: str) -> None:
+        """Run an export in a worker thread with a progress dialog."""
+        class _ExportWorker(QThread):
+            result = Signal(object)
+            error = Signal(str)
+
+            def run(self):  # noqa: N802
+                try:
+                    self.result.emit(fn())
+                except Exception as exc:
+                    self.error.emit(str(exc))
+
+        worker = _ExportWorker(self)
+        self._export_worker = worker
+        worker.error.connect(lambda msg: (
+            self._close_export_dialog(),
+            QMessageBox.critical(self, "导出失败", msg),
+        ))
+        worker.result.connect(
+            lambda _: (self._close_export_dialog(),
+                       QMessageBox.information(self, "导出完成", done_msg))
+        )
+        self._progress = ProgressDialog("正在导出报告", self)
+        self._progress.set_total_files(0)
+        self._progress._label.setText("正在生成 HTML 报告...")
+        self._progress.show()
+        worker.start()
+
+    def _close_export_dialog(self) -> None:
+        if self._progress is not None:
+            self._progress.close()
+            self._progress = None
+        """Hide analysis tabs not selected in the left panel."""
+        panel = self._panel_manager.currentWidget()
+        if not hasattr(panel, "_tabs"):
+            return
+        dims = self._file_panel.enabled_dimensions()
+        mapping = {
+            "overview": "分析概览",
+            "sql": "SQL 性能",
+            "service": "接口统计",
+            "error": "错误分析",
+            "large": "大结果集",
+        }
+        keep = {mapping[k] for k in dims}
+        # collect indices to remove first (stable removal), then delete widgets
+        to_remove = []
+        for i in range(panel._tabs.count()):
+            label = panel._tabs.tabText(i)
+            if label != "原始日志" and label not in keep:
+                to_remove.append(i)
+        removed_widgets = []
+        for i in sorted(to_remove, reverse=True):
+            w = panel._tabs.widget(i)
+            panel._tabs.removeTab(i)
+            if w is not None:
+                removed_widgets.append(w)
+        for w in removed_widgets:
+            w.deleteLater()
+
+    def _update_status(self) -> None:
+        if self._engine is None:
+            return
         mb = self._engine.total_bytes()
         nfiles = self._engine.file_count()
+        fid = self._file_panel.current_file_id()
+        if fid >= 0:
+            info = next((f for f in self._engine.files() if f["id"] == fid), None)
+            if info:
+                self.statusBar().showMessage(
+                    f"当前文件：{info['path']}（{info['entries']:,} 条记录）"
+                )
+                return
         self.statusBar().showMessage(
-            f"已加载 {nfiles} 个文件（{mb/1024/1024:.1f} MB），"
-            f"共 {entries:,} 条记录，{errors:,} 个错误"
+            f"已加载 {nfiles} 个文件（{mb/1024/1024:.1f} MB）— 分析全部文件"
         )
-        self._worker = None
 
     def _on_failed(self, message: str) -> None:
         if self._progress is not None:

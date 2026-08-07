@@ -1,6 +1,7 @@
 """Registry mapping parser display-name -> panel class."""
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Optional, Type
 
 from .base_panel import BasePanel
@@ -18,9 +19,22 @@ def register_panel(parser_name: str):
     return deco
 
 
+def _ensure_loaded() -> None:
+    """Lazy-import built-in panel modules so registration happens on demand."""
+    if _panels:
+        return
+    for mod in ("hycommon.hycommon_panel",):
+        try:
+            import_module(f".{mod}", package=__package__)
+        except ImportError:
+            pass
+
+
 def panel_for(parser_name: str) -> Optional[Type[BasePanel]]:
+    _ensure_loaded()
     return _panels.get(parser_name)
 
 
 def all_panels() -> dict[str, Type[BasePanel]]:
+    _ensure_loaded()
     return dict(_panels)

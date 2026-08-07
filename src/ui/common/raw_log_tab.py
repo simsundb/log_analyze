@@ -33,6 +33,7 @@ class RawLogTab(QWidget):
     def __init__(self, engine: QueryEngine, parent=None):
         super().__init__(parent)
         self.engine = engine
+        self._file_ids: list[int] | None = None
         self.model = LogTableModel(engine, _COLUMNS)
         self.table = LogTableView()
         self.table.setModel(self.model)
@@ -56,8 +57,13 @@ class RawLogTab(QWidget):
         lay.addWidget(top)
         lay.addWidget(self.table, 1)
 
+    def set_file_ids(self, file_ids: list[int] | None) -> None:
+        self._file_ids = file_ids
+        self._apply_filters()
+
     def _apply_filters(self) -> None:
         f = self.search.filters()
+        f.file_ids = self._file_ids
         self.model.set_filters(f)
         self._count_label.setText(f"共 {self.model.rowCount():,} 条")
 

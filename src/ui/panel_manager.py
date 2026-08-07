@@ -54,6 +54,16 @@ class PanelManager(QStackedWidget):
         w = self.currentWidget()
         if isinstance(w, BasePanel):
             w.refresh()
+        elif isinstance(w, RawLogTab):
+            w.refresh()
+
+    def set_file_scope(self, file_id: int) -> None:
+        """Route a file selection change to the current panel."""
+        w = self.currentWidget()
+        if isinstance(w, BasePanel):
+            w.set_file_scope(file_id)
+        elif isinstance(w, RawLogTab):
+            w.set_file_ids([file_id] if file_id >= 0 else None)
 
     # ------------------------------------------------------------------
 

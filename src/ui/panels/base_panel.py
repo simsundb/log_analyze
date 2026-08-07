@@ -29,3 +29,7 @@ class BasePanel(QWidget):
         """Re-run all analysis queries against current engine state.
         Called by the manager after new files finish indexing, so the panel
         reflects the latest data even if it is already open."""
+
+    def set_file_scope(self, file_id: int) -> None:
+        """Restrict analysis to one file (``-1`` = all files).
+        Default no-op; log-type panels that support per-file reports override it."""
