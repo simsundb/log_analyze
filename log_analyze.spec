@@ -19,7 +19,7 @@ from PyInstaller.utils.hooks import collect_all
 
 pyside_datas, pyside_bins, pyside_hidden = collect_all("PySide6")
 mpl_datas, mpl_bins, mpl_hidden = collect_all("matplotlib")
-datas = pyside_datas + mpl_datas
+datas = pyside_datas + mpl_datas + [("assets/app_icon.png", "assets")]
 binaries = pyside_bins + mpl_bins
 hiddenimports = pyside_hidden + mpl_hidden + [
     # ensure our dynamic-registry packages are included
@@ -57,6 +57,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,          # GUI app, no console window
+    icon="assets/app_icon.ico",  # Windows exe 图标
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
@@ -79,7 +80,7 @@ if sys.platform == "darwin":
     app = BUNDLE(
         coll,
         name=APP_NAME + ".app",
-        icon=None,          # set a .icns here if you add one
+        icon="assets/app_icon.icns",
         bundle_identifier="com.hy.loganalyze",
         info_plist={
             "NSHighResolutionCapable": True,

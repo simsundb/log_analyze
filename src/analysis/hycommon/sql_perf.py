@@ -90,7 +90,10 @@ class SqlPerfAnalyzer:
         f = self._scope(filters)
         where, params = _join_where(f)
         sql = (
-            "SELECT d.sql, COUNT(*) calls, "
+            "SELECT d.sql, "
+            "(SELECT d2.params FROM hycommon d2 JOIN entries e2 ON e2.id = d2.entry_id "
+            " WHERE d2.sql = d.sql ORDER BY d2.latency DESC LIMIT 1) AS sample_params, "
+            "COUNT(*) calls, "
             "COALESCE(AVG(d.latency),0) avg_latency, "
             "COALESCE(MAX(d.latency),0) max_latency, "
             "COALESCE(SUM(d.row_count),0) total_rows "
@@ -117,10 +120,13 @@ class SqlPerfAnalyzer:
                 ) / m["calls"] if m["calls"] else 0
                 m["sql"] = key
                 m["sample"] = m.get("sample") or r["sql"]
+                if not m.get("sample_params"):
+                    m["sample_params"] = r.get("sample_params", "")
             else:
                 merged[key] = {
                     "sql": key,
                     "sample": r["sql"],
+                    "sample_params": r.get("sample_params", ""),
                     "calls": r["calls"],
                     "avg_latency": r["avg_latency"],
                     "max_latency": r["max_latency"],

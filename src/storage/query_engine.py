@@ -219,7 +219,7 @@ class QueryEngine:
         params = params + [min_latency]
         sql = (
             "SELECT e.id, e.ts, e.level, e.message, "
-            "d.latency, d.row_count, d.call_func, d.api_url, d.trace_id, d.sql "
+            "d.latency, d.row_count, d.params, d.call_func, d.api_url, d.trace_id, d.sql "
             "FROM entries e JOIN hycommon d ON d.entry_id = e.id"
             f"{where}"
             " ORDER BY d.latency DESC LIMIT ?"

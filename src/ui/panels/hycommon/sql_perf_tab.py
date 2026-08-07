@@ -41,20 +41,22 @@ class SqlPerfTab(QWidget):
         self._hist = ChartWidget()
 
         self._slow_table = DetailTableView([
-            ("max_latency", "最大耗时", 100),
-            ("avg_latency", "平均耗时", 100),
-            ("calls", "调用次数", 80),
-            ("total_rows", "返回行数", 80),
-            ("sql", "SQL 语句", 520),
+            ("max_latency", "最大耗时", 90),
+            ("avg_latency", "平均耗时", 90),
+            ("calls", "调用次数", 75),
+            ("total_rows", "返回行数", 75),
+            ("sample_params", "调用参数", 160),
+            ("sql", "SQL 语句", 480),
         ])
 
         self._detail_table = DetailTableView([
-            ("ts", "时间", 150),
-            ("latency", "耗时(ms)", 90),
-            ("row_count", "数据量", 70),
-            ("call_func", "调用函数", 260),
-            ("api_url", "接口URL", 240),
-            ("sql", "SQL 语句", 420),
+            ("ts", "时间", 140),
+            ("latency", "耗时(ms)", 80),
+            ("row_count", "数据量", 65),
+            ("params", "调用参数", 200),
+            ("call_func", "调用函数", 200),
+            ("api_url", "接口URL", 200),
+            ("sql", "SQL 语句", 400),
         ])
 
         hist_box = QVBoxLayout()
@@ -104,4 +106,10 @@ class SqlPerfTab(QWidget):
         self._slow_table.set_data(slow[:20])
 
         details = self.analyzers.sql.details(limit=500)
-        self._detail_table.set_data(details)
+        # 去重：按 SQL + 参数 合并相同调用
+        dedup: dict[tuple, dict] = {}
+        for d in details:
+            key = (d.get("sql"), d.get("params"))
+            if key not in dedup:
+                dedup[key] = dict(d)
+        self._detail_table.set_data(list(dedup.values()))

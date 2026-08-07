@@ -36,10 +36,10 @@ if [ -d "dist/日志分析工具.app" ]; then
     if command -v hdiutil >/dev/null 2>&1; then
         echo ""
         echo "==> 生成 DMG 安装镜像"
-        rm -f "dist/日志分析工具.dmg"
-        hdiutil create -volname "日志分析工具" -srcfolder "dist/日志分析工具.app" \
-            -ov -format UDZO "dist/日志分析工具.dmg" >/dev/null
-        echo "DMG 产物: dist/日志分析工具.dmg"
+        rm -f "dist/log_analyze.dmg"
+        hdiutil create -volname "log_analyze" -srcfolder "dist/日志分析工具.app" \
+            -ov -format UDZO "dist/log_analyze.dmg" >/dev/null
+        echo "DMG 产物: dist/log_analyze.dmg"
     fi
 elif [ -d "dist/日志分析工具" ]; then
     echo "Windows 产物: dist/日志分析工具/"

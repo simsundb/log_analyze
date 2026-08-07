@@ -208,13 +208,19 @@ class HtmlExporter:
                                  rest_rows)
 
         details = self._an.sql.details(limit=_MAX_ROWS)
+        # 去重：按 SQL + 参数 合并
+        dedup: dict[tuple, dict] = {}
+        for d in details:
+            key = (d.get("sql"), d.get("params"))
+            if key not in dedup:
+                dedup[key] = dict(d)
         det_rows = [
             [r["ts"], _fmt_ms(r["latency"]), _fmt_num(r["row_count"]),
-             r["api_url"], r["call_func"]]
-            for r in details
+             r.get("params", ""), r["api_url"], r["call_func"]]
+            for r in dedup.values()
         ]
         det_table = _html_table(
-            ["时间", "耗时", "数据量", "接口URL", "调用函数"], det_rows
+            ["时间", "耗时", "数据量", "调用参数", "接口URL", "调用函数"], det_rows
         )
 
         return (
@@ -226,13 +232,13 @@ class HtmlExporter:
 
     def _slow_sql_table(self, rows: list[dict], full: bool = True) -> str:
         """慢 SQL 表格。前 10 条用可展开的完整 SQL 块，其余截断。"""
-        head = "<th>最大耗时</th><th>平均耗时</th><th>调用次数</th><th>SQL 语句</th>"
+        head = ("<th>最大耗时</th><th>平均耗时</th><th>调用次数</th>"
+                "<th>调用参数</th><th>SQL 语句</th>")
         body = ""
         for i, r in enumerate(rows, 1):
             sql_full = r.get("sql", "")
             sql_disp = sql_full if full else sql_full[:160]
             if full and len(sql_full) > 160:
-                # 折叠块：默认展开显示完整 SQL
                 sql_cell = (
                     f'<div class="sqlfull"><div class="sqlhead">#{i} '
                     f'(完整 {len(sql_full)} 字符，可复制)</div>'
@@ -240,10 +246,12 @@ class HtmlExporter:
                 )
             else:
                 sql_cell = f'<div class="sqlfull"><pre class="sqlpre">{_esc(sql_disp)}</pre></div>'
+            params = _esc(r.get("sample_params", "") or "")
             body += (
                 f"<tr><td>{_fmt_ms(r['max_latency'])}</td>"
                 f"<td>{_fmt_ms(r['avg_latency'])}</td>"
                 f"<td>{_fmt_num(r['calls'])}</td>"
+                f"<td>{params}</td>"
                 f"<td>{sql_cell}</td></tr>"
             )
         return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
@@ -292,7 +300,7 @@ class HtmlExporter:
             [(r["type"], r["count"]) for r in by_type]
         ) if by_type else ""
 
-        groups = self._an.error.groups(limit=10)
+        groups = self._an.error.groups(limit=20)
         grp_rows = [[_fmt_num(r["stack_lines"]), r["ts"],
                      r["message"][:120]] for r in groups]
         grp_table = _html_table(["堆栈行数", "时间", "错误消息"], grp_rows)

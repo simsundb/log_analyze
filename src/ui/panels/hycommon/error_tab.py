@@ -96,7 +96,7 @@ class ErrorTab(QWidget):
                 "错误类型分布",
             )
 
-        groups = self.analyzers.error.groups(limit=50)
+        groups = self.analyzers.error.groups(limit=20)
         self._group_table._current_rows = groups
         self._group_table.set_data(groups)
         self._stack_table.clear()
