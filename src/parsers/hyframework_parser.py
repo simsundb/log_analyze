@@ -4,14 +4,19 @@ The line prefix matches HyCommon (timestamp / thread / level / logger), but the
 logger is ``hy.framework`` and the message bodies describe framework-level
 activity:
 
-  * 应用参数未配置警告:  "没有配置指定的应用参数：<name>，将使用默认的配置"
-  * 远程服务调用(DEBUG): "调用远程服务:,服务应用:<app>,服务耗时:<ms>ms"
   * 请求出错(ERROR):     "请求[/path]出错，errCode=-1，errMsg=<msg>"
   * 资源请求出错(ERROR): "资源请求【<url>】出错，错误详情：<detail>"
   * 结构化 JSON 错误:    单行 JSON 含 serviceUrl/errMsg/errStack/chainId...
   * ERROR + Java 堆栈（多行）
 
-多行堆栈的处理方式与 HyCommon 相同：无时间戳的续行归类为 stack_line。
+以下框架噪音日志被直接丢弃，不再处理：
+  * 应用参数未配置警告  "没有配置指定的应用参数：<name>，将使用默认的配置"
+  * 远程服务调用(DEBUG) "调用远程服务:,服务应用:<app>,..."
+
+两个时间戳之间的一切内容视为**一个错误块**：时间戳行是错误头，其后
+无时间戳的续行（``at`` 堆栈帧 / ``Caused by:`` 链 / 多行异常消息）全部归入
+该块。块在下一个时间戳行到来（或 :meth:`flush`）时整体产出，错误头此时
+携带 ``top_exception`` / ``root_cause`` / ``trigger_sql``，供统计层快速聚合。
 """
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ import re
 from typing import Optional
 
 from ..models.hyframework_entry import HyFrameworkEntry
+from ..utils.exc_chain import ErrorBlock
 from ..utils.timeparse import parse_ts
 from .base_parser import BaseParser
 from .parser_registry import ParserRegistry
@@ -29,13 +35,6 @@ _PREFIX_RE = re.compile(
     r" \[(?P<thread>[^\]]*)\]"
     r" (?P<level>[A-Z]+)"
     r"\s+(?P<logger>\S+)\s+-\s+(?P<msg>.*)$"
-)
-
-_STACK_LINE_RE = re.compile(r"^\s*(at |Caused by:|\.\.\. \d+ common frames omitted)")
-
-# 调用远程服务:,服务应用:xxx,服务耗时:123ms
-_REMOTE_RE = re.compile(
-    r"服务应用:(?P<app>[^,]+),服务耗时:(?P<ms>\d+)ms"
 )
 
 # 请求[/path]出错，errCode=-1，errMsg=xxx
@@ -48,11 +47,6 @@ _RES_ERR_RE = re.compile(
     r"资源请求【(?P<url>[^】]+)】出错，错误详情：(?P<detail>.*)$"
 )
 
-# 应用参数未配置警告
-_PARAM_WARN_RE = re.compile(
-    r"没有配置指定的应用参数：(?P<name>[^，,]+)"
-)
-
 
 @ParserRegistry.register
 class HyFrameworkParser(BaseParser):
@@ -60,7 +54,7 @@ class HyFrameworkParser(BaseParser):
     file_patterns = ("*hyframework*.log", "*.log")
     entry_type = HyFrameworkEntry
 
-    #: 这些结构化错误类型后面也跟 Java 堆栈，需作为堆栈分组 leader
+    #: 这些结构化错误类型后面也跟 Java 堆栈，需作为错误块 leader
     error_group_kinds = ("error", "req_error", "res_error", "json_error")
 
     #: extension table the indexer creates for structured fields
@@ -82,13 +76,16 @@ class HyFrameworkParser(BaseParser):
         ("json_func_name", "TEXT"),
         ("param_name", "TEXT"),
         ("error_head", "TEXT"),
+        ("top_exception", "TEXT"),
+        ("root_cause", "TEXT"),
+        ("trigger_sql", "TEXT"),
     )
 
     def __init__(self) -> None:
-        self._in_error = False
+        self._block: Optional[ErrorBlock] = None
 
     def reset(self) -> None:
-        self._in_error = False
+        self._block = None
 
     def can_parse(self, sample_line: str) -> bool:
         m = _PREFIX_RE.match(sample_line)
@@ -98,15 +95,43 @@ class HyFrameworkParser(BaseParser):
 
     # ------------------------------------------------------------------
 
-    def parse_line(self, line: str, line_no: int) -> Optional[HyFrameworkEntry]:
+    def parse_line(self, line: str, line_no: int) -> Optional[list[HyFrameworkEntry]]:
         m = _PREFIX_RE.match(line)
         if not m:
-            if self._in_error and _STACK_LINE_RE.match(line):
-                return HyFrameworkEntry(
-                    line_no=line_no, kind="stack_line", message=line.strip()
-                )
+            # 无时间戳续行 → 归入当前错误块（at / Caused by / 多行消息）
+            if self._block is not None:
+                self._block.add_line(line, line_no)
             return None
 
+        # 时间戳行：先关掉并产出上一个未完成的错误块，再处理当前行
+        out: list[HyFrameworkEntry] = []
+        if self._block is not None:
+            out.extend(self._block.finalize())
+            self._block = None
+
+        entry = self._make_entry(m, line, line_no)
+        if entry is not None:
+            if entry.kind in self.error_group_kinds:
+                # 错误头暂存在块内，随 finalize/flush 连同续行整体产出一次
+                self._block = ErrorBlock(entry, self._stack_factory)
+            else:
+                out.append(entry)
+        return out or None
+
+    def flush(self) -> list[HyFrameworkEntry]:
+        """文件/分块结束：产出仍未关闭的错误块。"""
+        if self._block is not None:
+            out = self._block.finalize()
+            self._block = None
+            return out
+        return []
+
+    # ------------------------------------------------------------------
+
+    def _make_entry(
+        self, m: re.Match, line: str, line_no: int
+    ) -> Optional[HyFrameworkEntry]:
+        """从一条时间戳行构造错误头；返回 None 表示整行丢弃。"""
         ts_raw = m.group("ts")
         ts, ts_epoch = parse_ts(ts_raw)
 
@@ -126,71 +151,53 @@ class HyFrameworkParser(BaseParser):
         msg = entry.message
         level = entry.level
 
-        # 1) 远程服务调用
+        # 框架噪音：远程服务调用（DEBUG）与应用参数警告——直接丢弃
         if msg.startswith("调用远程服务"):
-            self._parse_remote(entry, msg)
-        # 2) 请求出错
-        elif msg.startswith("请求["):
+            return None
+        if msg.startswith("没有配置指定的应用参数"):
+            return None
+
+        # 1) 请求出错
+        if msg.startswith("请求["):
             self._parse_req_err(entry, msg)
-        # 3) 资源请求出错
+        # 2) 资源请求出错
         elif msg.startswith("资源请求"):
             self._parse_res_err(entry, msg)
-        # 4) 应用参数未配置警告
-        elif msg.startswith("没有配置指定的应用参数"):
-            m2 = _PARAM_WARN_RE.search(msg)
-            if m2:
-                entry.kind = "param_warn"
-                entry.param_name = m2.group("name").strip()
-        # 5) 结构化 JSON 错误（ERROR 且看起来是 JSON）
+        # 3) 结构化 JSON 错误（ERROR 且看起来是 JSON）
         elif level == "ERROR" and msg.lstrip().startswith("{"):
             self._parse_json_error(entry, msg)
-        # 6) 普通 ERROR（含堆栈）
+        # 4) 普通 ERROR（含堆栈）
         elif level == "ERROR":
             entry.kind = "error"
             entry.error_head = msg
-            self._in_error = True
         else:
             entry.kind = "plain"
-            self._in_error = False
 
         return entry
 
-    # ------------------------------------------------------------------
-
-    def _parse_remote(self, entry: HyFrameworkEntry, msg: str) -> None:
-        m = _REMOTE_RE.search(msg)
-        if not m:
-            entry.kind = "plain"
-            return
-        entry.kind = "remote_call"
-        entry.service_app = m.group("app").strip()
-        entry.call_latency = _int_or(m.group("ms"))
-        self._in_error = False
+    def _stack_factory(self, line: str, line_no: int) -> HyFrameworkEntry:
+        return HyFrameworkEntry(line_no=line_no, kind="stack_line", message=line.strip())
 
     def _parse_req_err(self, entry: HyFrameworkEntry, msg: str) -> None:
         m = _REQ_ERR_RE.match(msg)
         if not m:
             entry.kind = "error"
             entry.error_head = msg
-            self._in_error = True
             return
         entry.kind = "req_error"
         entry.req_url = m.group("url").strip()
         entry.err_code = m.group("code").strip()
         entry.err_msg = m.group("msg").strip()
-        self._in_error = True  # 后面通常跟堆栈
 
     def _parse_res_err(self, entry: HyFrameworkEntry, msg: str) -> None:
         m = _RES_ERR_RE.match(msg)
         if not m:
             entry.kind = "error"
             entry.error_head = msg
-            self._in_error = True
             return
         entry.kind = "res_error"
         entry.res_url = m.group("url").strip()
         entry.res_detail = m.group("detail").strip()
-        self._in_error = True  # 后面通常跟堆栈
 
     def _parse_json_error(self, entry: HyFrameworkEntry, msg: str) -> None:
         # 只解析开头的第一个 JSON 对象；对象之后可能跟额外堆栈文本。
@@ -200,12 +207,10 @@ class HyFrameworkParser(BaseParser):
         except (ValueError, json.JSONDecodeError):
             entry.kind = "error"
             entry.error_head = msg[:200]
-            self._in_error = True
             return
         if not isinstance(data, dict):
             entry.kind = "error"
             entry.error_head = msg[:200]
-            self._in_error = True
             return
         entry.kind = "json_error"
         entry.json_service_url = _as_str(data.get("serviceUrl"))
@@ -215,14 +220,6 @@ class HyFrameworkParser(BaseParser):
         entry.json_request_param = _as_str(data.get("requestParam"))
         entry.json_func_name = _as_str(data.get("funcName"))
         entry.error_head = entry.json_err_msg or (entry.json_func_name or "")[:200]
-        self._in_error = True
-
-
-def _int_or(s: Optional[str]) -> int:
-    try:
-        return int(s)
-    except (TypeError, ValueError):
-        return -1
 
 
 def _as_str(v) -> str:

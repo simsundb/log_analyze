@@ -54,6 +54,14 @@ class HyFrameworkEntry(LogEntry):
     # --- 错误字段 ---
     error_head: str = ""
 
+    # --- 错误块链字段（解析时提取，供快速聚合） ---
+    #: 首层异常类型行（如 ``java.lang.RuntimeException: xxx``）
+    top_exception: str = ""
+    #: 最深层 Caused by 的可读根因（统计按此分组）
+    root_cause: str = ""
+    #: 触发错误的 SQL（从 Caused by 链中提取）
+    trigger_sql: str = ""
+
     #: 完整异常堆栈（由 indexer 从后续 stack_line 重组）
     stack: list[str] = field(default_factory=list, repr=False)
 
@@ -83,4 +91,7 @@ class HyFrameworkEntry(LogEntry):
             "json_func_name": self.json_func_name,
             "param_name": self.param_name,
             "error_head": self.error_head,
+            "top_exception": self.top_exception,
+            "root_cause": self.root_cause,
+            "trigger_sql": self.trigger_sql,
         }

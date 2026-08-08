@@ -74,7 +74,8 @@ class FrameworkErrorAnalyzer:
         )
         sql = (
             "SELECT e.id, e.ts, d.kind, d.req_url, d.err_msg, d.res_url, "
-            "d.res_detail, d.json_service_url, d.json_err_msg, d.error_head "
+            "d.res_detail, d.json_service_url, d.json_err_msg, d.error_head, "
+            "d.top_exception, d.root_cause, d.trigger_sql "
             "FROM entries e JOIN hyframework d ON d.entry_id = e.id "
             f"{where} ORDER BY e.ts_epoch DESC LIMIT ?"
         )
@@ -112,26 +113,27 @@ class FrameworkErrorAnalyzer:
     def by_root_cause(self, filters: Filters | None = None, limit: int = 20) -> list[dict[str, Any]]:
         """按错误根因聚合。
 
-        从每条错误的完整堆栈中提取「最后一层 Caused by」作为根因，
-        并按根因聚合——重点展示真正的问题（表不存在/权限不足/SQL 错误等），
-        而不是重复的框架堆栈。同时捕获触发根因的 SQL（executing SQL [...]）。
+        解析阶段已把每块错误的「最深层 Caused by / 异常行」清洗后写入
+        ``root_cause`` 列，这里直接 GROUP BY 该列即可，无需再逐条重读
+        5000 行堆栈。同时取该根因下第一条触发 SQL（``trigger_sql``）。
         """
         f = self._scope(filters)
-        rows = self.details(f, limit=2000)
-        agg: dict[str, dict[str, Any]] = {}
-        for r in rows:
-            eid = r.get("id")
-            stack = self.stack(eid, limit=5000) if eid else []
-            messages = [s.get("message", "") for s in stack]
-            root = extract_root_cause(messages)
-            sql = extract_sql(messages)
-            key = root if root else "（无根因）"
-            if key not in agg:
-                agg[key] = {"root": key, "count": 0, "sql": ""}
-            agg[key]["count"] += 1
-            if not agg[key]["sql"] and sql:
-                agg[key]["sql"] = sql[:300]
-        return sorted(agg.values(), key=lambda x: x["count"], reverse=True)[:limit]
+        where, params = ServiceCallAnalyzer._ext_where(
+            f, extra="d.kind IN ('req_error','res_error','json_error','error')"
+        )
+        sql = (
+            "SELECT COALESCE(NULLIF(d.root_cause,''), '（无根因）') root, "
+            "COUNT(*) n, "
+            "MIN(CASE WHEN d.trigger_sql != '' THEN d.trigger_sql END) sql "
+            "FROM entries e JOIN hyframework d ON d.entry_id = e.id "
+            f"{where} GROUP BY root ORDER BY n DESC LIMIT ?"
+        )
+        with self._engine._conn() as c:
+            rows = c.execute(sql, params + [limit])
+            return [
+                {"root": r["root"], "count": r["n"], "sql": (r["sql"] or "")[:300]}
+                for r in rows
+            ]
 
     def stack(self, error_id: int, limit: int = 2000) -> list[dict[str, Any]]:
         """取一条错误的完整堆栈（头部 + 所有堆栈行）。"""

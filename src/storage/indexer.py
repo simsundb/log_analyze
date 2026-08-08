@@ -533,8 +533,7 @@ class _FileWorker:
         inserted = 0
         errors = 0
         skipped = 0
-        current_error_id: Optional[int] = None
-        current_error_ts: Optional[tuple] = None  # (timestamp_raw, ts, ts_epoch)
+        state = {"current_error_id": None, "current_error_ts": None}
         line_no = 0
         batch = 0
 
@@ -542,35 +541,23 @@ class _FileWorker:
             for raw_line in fh:
                 line_no += 1
                 line = raw_line.rstrip("\n").rstrip("\r")
-                entry = self._parser.parse_line(line, line_no)
-                if entry is None:
+                entries = self._parser.parse_line(line, line_no)
+                if not entries:
                     skipped += 1
                     continue
-                entry.file_path = path
-                if entry.kind == "stack_line" and current_error_ts is not None:
-                    entry.timestamp_raw, entry.timestamp, entry.ts_epoch = (
-                        current_error_ts
-                    )
-                entry_id = self._insert_entry(
-                    cur, file_id, entry, current_error_id
-                )
-                if entry.kind in self._error_group_kinds:
-                    cur.execute(
-                        "UPDATE entries SET error_id=? WHERE id=?",
-                        (entry_id, entry_id),
-                    )
-                    current_error_id = entry_id
-                    current_error_ts = (
-                        entry.timestamp_raw,
-                        entry.timestamp,
-                        entry.ts_epoch,
-                    )
-                    errors += 1
-                inserted += 1
-                batch += 1
+                i, e, _ = self._insert_entries(cur, file_id, path, entries, state)
+                inserted += i
+                errors += e
+                batch += i
                 if batch >= _BATCH:
                     conn.commit()
                     batch = 0
+            # 文件末尾：产出尚未关闭的错误块（否则最后一条错误会丢失）
+            entries = self._parser.flush()
+            if entries:
+                i, e, _ = self._insert_entries(cur, file_id, path, entries, state)
+                inserted += i
+                errors += e
 
         conn.commit()
         return inserted, errors, skipped
@@ -592,8 +579,7 @@ class _FileWorker:
         inserted = 0
         errors = 0
         skipped = 0
-        current_error_id: Optional[int] = None
-        current_error_ts: Optional[tuple] = None
+        state = {"current_error_id": None, "current_error_ts": None}
         # 每行处理前先 +1（与 _index_one 一致），故首行须从 start-1 起步
         line_no = start_line_no - 1
         batch = 0
@@ -615,38 +601,70 @@ class _FileWorker:
                     .rstrip(b"\r")
                     .decode(encoding, errors="replace")
                 )
-                entry = self._parser.parse_line(line, line_no)
-                if entry is None:
+                entries = self._parser.parse_line(line, line_no)
+                if not entries:
                     skipped += 1
                     continue
-                entry.file_path = path
-                if entry.kind == "stack_line" and current_error_ts is not None:
-                    entry.timestamp_raw, entry.timestamp, entry.ts_epoch = (
-                        current_error_ts
-                    )
-                entry_id = self._insert_entry(
-                    cur, file_id, entry, current_error_id
-                )
-                if entry.kind in self._error_group_kinds:
-                    cur.execute(
-                        "UPDATE entries SET error_id=? WHERE id=?",
-                        (entry_id, entry_id),
-                    )
-                    current_error_id = entry_id
-                    current_error_ts = (
-                        entry.timestamp_raw,
-                        entry.timestamp,
-                        entry.ts_epoch,
-                    )
-                    errors += 1
-                inserted += 1
-                batch += 1
+                i, e, _ = self._insert_entries(cur, file_id, path, entries, state)
+                inserted += i
+                errors += e
+                batch += i
                 if batch >= _BATCH:
                     conn.commit()
                     batch = 0
+            # 分块末尾：产出块内尚未关闭的错误块（含本块最后的错误头）
+            entries = self._parser.flush()
+            if entries:
+                i, e, _ = self._insert_entries(cur, file_id, path, entries, state)
+                inserted += i
+                errors += e
 
         conn.commit()
         return inserted, errors, skipped
+
+    def _insert_entries(
+        self,
+        cur: sqlite3.Cursor,
+        file_id: int,
+        path: str,
+        entries,
+        state: dict,
+    ) -> tuple[int, int, int]:
+        """Insert one batch from :meth:`parse_line` and update error state.
+
+        ``state`` holds ``current_error_id`` / ``current_error_ts`` across
+        batches. Error group leaders set both so following ``stack_line`` rows
+        in the same (buffered) block link to the right head and inherit its
+        timestamp.
+        """
+        inserted = 0
+        errors = 0
+        for entry in entries:
+            entry.file_path = path
+            if (
+                entry.kind == "stack_line"
+                and state["current_error_ts"] is not None
+            ):
+                entry.timestamp_raw, entry.timestamp, entry.ts_epoch = (
+                    state["current_error_ts"]
+                )
+            entry_id = self._insert_entry(
+                cur, file_id, entry, state["current_error_id"]
+            )
+            if entry.kind in self._error_group_kinds:
+                cur.execute(
+                    "UPDATE entries SET error_id=? WHERE id=?",
+                    (entry_id, entry_id),
+                )
+                state["current_error_id"] = entry_id
+                state["current_error_ts"] = (
+                    entry.timestamp_raw,
+                    entry.timestamp,
+                    entry.ts_epoch,
+                )
+                errors += 1
+            inserted += 1
+        return inserted, errors, 0
 
     def _insert_entry(
         self,

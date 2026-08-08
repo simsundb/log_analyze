@@ -10,8 +10,10 @@ The message is one of:
   * an ERROR headline, followed by Java stack-trace continuation lines
   * anything else (heartbeat checks, plain logs)
 
-Stack-trace continuation lines have no timestamp prefix and are classified as
-``kind="stack_line"`` so the indexer can count/aggregate them per error.
+Java 堆栈与 HyFramework 同样按「错误块」处理：ERROR 时间戳行之后的全部
+无时间戳续行归入该块，块在下一个时间戳行或 :meth:`flush` 时整体产出，
+错误头携带 ``top_exception`` / ``root_cause`` / ``trigger_sql``。
+DBCall / large_result 的结构化解析保持不变。
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import re
 from typing import Optional
 
 from ..models.hycommon_entry import HyCommonEntry
+from ..utils.exc_chain import ErrorBlock
 from ..utils.timeparse import parse_ts
 from .base_parser import BaseParser
 from .parser_registry import ParserRegistry
@@ -48,8 +51,6 @@ _LARGE_RE = re.compile(
     r"查询参数为：(?P<params>[^。]*)。查询共耗时：(?P<latency>\d+)毫秒"
 )
 
-_STACK_LINE_RE = re.compile(r"^\s*(at |Caused by:|\.\.\. \d+ common frames omitted)")
-
 
 @ParserRegistry.register
 class HyCommonParser(BaseParser):
@@ -69,13 +70,16 @@ class HyCommonParser(BaseParser):
         ("api_url", "TEXT"),
         ("threshold", "INTEGER"),
         ("error_head", "TEXT"),
+        ("top_exception", "TEXT"),
+        ("root_cause", "TEXT"),
+        ("trigger_sql", "TEXT"),
     )
 
     def __init__(self) -> None:
-        self._in_error = False
+        self._block: Optional[ErrorBlock] = None
 
     def reset(self) -> None:
-        self._in_error = False
+        self._block = None
 
     def can_parse(self, sample_line: str) -> bool:
         m = _PREFIX_RE.match(sample_line)
@@ -87,17 +91,42 @@ class HyCommonParser(BaseParser):
 
     # ------------------------------------------------------------------
 
-    def parse_line(self, line: str, line_no: int) -> Optional[HyCommonEntry]:
+    def parse_line(self, line: str, line_no: int) -> Optional[list[HyCommonEntry]]:
         m = _PREFIX_RE.match(line)
         if not m:
-            # Continuation line (stack trace) attached to the current error,
-            # or unrelated garbage — classify and let the indexer decide.
-            if self._in_error and _STACK_LINE_RE.match(line):
-                return HyCommonEntry(
-                    line_no=line_no, kind="stack_line", message=line.strip()
-                )
+            # 无时间戳续行 → 归入当前错误块（at / Caused by / 多行消息）
+            if self._block is not None:
+                self._block.add_line(line, line_no)
             return None
 
+        # 时间戳行：先关掉并产出上一个未完成的错误块，再处理当前行
+        out: list[HyCommonEntry] = []
+        if self._block is not None:
+            out.extend(self._block.finalize())
+            self._block = None
+
+        entry = self._make_entry(m, line, line_no)
+        if entry is not None:
+            if entry.kind in self.error_group_kinds:
+                # 错误头暂存在块内，随 finalize/flush 连同续行整体产出一次
+                self._block = ErrorBlock(entry, self._stack_factory)
+            else:
+                out.append(entry)
+        return out or None
+
+    def flush(self) -> list[HyCommonEntry]:
+        """文件/分块结束：产出仍未关闭的错误块。"""
+        if self._block is not None:
+            out = self._block.finalize()
+            self._block = None
+            return out
+        return []
+
+    # ------------------------------------------------------------------
+
+    def _make_entry(
+        self, m: re.Match, line: str, line_no: int
+    ) -> HyCommonEntry:
         ts_raw = m.group("ts")
         ts, ts_epoch = parse_ts(ts_raw)
 
@@ -122,12 +151,13 @@ class HyCommonParser(BaseParser):
         elif entry.level == "ERROR":
             entry.kind = "error"
             entry.error_head = msg
-            self._in_error = True
         else:
             entry.kind = "plain"
-            self._in_error = False
 
         return entry
+
+    def _stack_factory(self, line: str, line_no: int) -> HyCommonEntry:
+        return HyCommonEntry(line_no=line_no, kind="stack_line", message=line.strip())
 
     # ------------------------------------------------------------------
 
@@ -144,7 +174,6 @@ class HyCommonParser(BaseParser):
         entry.call_func = (m.group("func") or "").strip()
         entry.trace_id = (m.group("trace") or "").strip()
         entry.api_url = (m.group("url") or "").strip()
-        self._in_error = False
 
     def _parse_large(self, entry: HyCommonEntry, msg: str) -> None:
         m = _LARGE_RE.search(msg)
@@ -156,7 +185,6 @@ class HyCommonParser(BaseParser):
         entry.threshold = _int_or(m.group("threshold"))
         entry.params = m.group("params").strip()
         entry.latency = _int_or(m.group("latency"))
-        self._in_error = False
 
 
 def _int_or(s: Optional[str]) -> int:

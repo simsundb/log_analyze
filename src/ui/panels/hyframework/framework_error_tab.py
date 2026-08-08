@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from ....analysis.hyframework import HyFrameworkAnalyzers
-from ....analysis.hyframework.framework_error import clean_noise, extract_root_cause
+from ....analysis.hyframework.framework_error import clean_noise
 from ...common.chart_widget import ChartWidget
 from ...common.detail_table_view import DetailTableView, section_label
 from ...common.stats_cards import StatsCards
@@ -147,13 +147,11 @@ class FrameworkErrorTab(QWidget):
         self._url_table.set_data(urls)
 
         rows = self.analyzers.error.details(limit=500)
-        # 按根因去重：相同根因只保留一条代表错误，并统计出现次数
-        # （扫描窗口有限，避免对每条错误都查一次堆栈）
+        # 按根因去重：相同根因只保留一条代表错误，并统计出现次数。
+        # 根因是解析阶段已提取好的 root_cause 列，无需再逐条重读堆栈。
         by_root: dict[str, dict] = {}
         for r in rows:
-            stack = self.analyzers.error.stack(r["id"], limit=5000) if r["id"] else []
-            msgs = [s.get("message", "") for s in stack]
-            root = extract_root_cause(msgs)
+            root = r.get("root_cause") or ""
             key = root if root else "（无根因）"
             if key not in by_root:
                 url = r.get("req_url") or r.get("json_service_url") or r.get("res_url") or ""

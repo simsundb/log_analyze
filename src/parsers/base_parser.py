@@ -45,9 +45,17 @@ class BaseParser(ABC):
         """Called before each new file. Clear any per-file state."""
 
     @abstractmethod
-    def parse_line(self, line: str, line_no: int) -> Optional[LogEntry]:
+    def parse_line(self, line: str, line_no: int) -> Optional[list[LogEntry]]:
         """Parse one raw line (without trailing newline).
 
-        Return an entry or ``None`` to skip the line entirely.
-        ``line_no`` is 1-based and monotonic.
+        Return a list of entries (block-based parsers emit the buffered error
+        block here) or ``None`` to skip the line entirely. ``line_no`` is
+        1-based and monotonic.
+        """
+
+    def flush(self) -> list[LogEntry]:
+        """Emit any entries still buffered at end of file/chunk.
+
+        Called once after the last :meth:`parse_line`. Default returns ``[]``;
+        block-based parsers override it to release their open error block.
         """
