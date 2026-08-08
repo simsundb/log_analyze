@@ -208,7 +208,7 @@ log_analyze/
 
 | 策略 | 实现 |
 |------|------|
-| **并行解析** | `ProcessPoolExecutor` 多进程解析每个文件到独立临时库，再合并；多文件加速约 1.7x |
+| **并行解析** | `ProcessPoolExecutor` 多进程解析每个文件到独立临时库，再合并；多文件加速约 1.7x。worker 进程经 `__main__` 守卫跳过 GUI 栈导入，多文件并行不爆内存 |
 | **SQLite 索引** | `WAL` 模式 + `synchronous=OFF` + 每 1 万行批量提交；ts/level/kind/error_id 建索引 |
 | **查询下推** | 筛选、聚合全部在 SQL 完成，Python 层不遍历 |
 | **虚拟滚动** | `QTableView` + 自定义模型，每 500 行一个块按需从 DB 拉取，内存有界 |
@@ -339,6 +339,7 @@ class NewLogPanel(BasePanel):
   - [x] 错误明细按根因去重；移除配置警告 Tab；服务调用 Tab 因噪音丢弃恒空
   - [x] 大文件切块并行 + 延迟建索引 + 快速时间戳解析
   - [x] 窗口展示量上限（原始日志默认 ERROR-only，其余窗口最多 100 条）
+  - [x] 修复多文件并行 OOM：GUI 栈仅在主进程导入（`main.py` `__main__` 守卫），worker 进程只加载轻量解析/索引模块
 - [ ] **Phase 4: 完善**
   - [ ] Excel 导出（多 sheet）
   - [ ] 索引缓存（同一文件二次打开秒加载）
