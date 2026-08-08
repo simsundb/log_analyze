@@ -32,6 +32,10 @@ class LogEntry:
     file_path: str = ""
     #: raw full line text (kept for the raw-log viewer / export)
     raw: str = field(default="", repr=False)
+    #: integer epoch millis (local-time convention, matches the old
+    #: ``strptime`` + ``.timestamp()`` path). Computed by the parser via a
+    #: fast fixed-width parse; ``None`` when the line has no timestamp.
+    ts_epoch: Optional[int] = None
 
     def to_dict(self) -> dict:
         return {

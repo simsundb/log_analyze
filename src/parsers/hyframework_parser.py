@@ -17,14 +17,12 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
 from typing import Optional
 
 from ..models.hyframework_entry import HyFrameworkEntry
+from ..utils.timeparse import parse_ts
 from .base_parser import BaseParser
 from .parser_registry import ParserRegistry
-
-_TS_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 
 _PREFIX_RE = re.compile(
     r"^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})"
@@ -104,20 +102,20 @@ class HyFrameworkParser(BaseParser):
         m = _PREFIX_RE.match(line)
         if not m:
             if self._in_error and _STACK_LINE_RE.match(line):
-                return self._mk(line_no, kind="stack_line", message=line.strip())
+                return HyFrameworkEntry(
+                    line_no=line_no, kind="stack_line", message=line.strip()
+                )
             return None
 
         ts_raw = m.group("ts")
-        try:
-            ts = datetime.strptime(ts_raw, _TS_FORMAT)
-        except ValueError:
-            ts = None
+        ts, ts_epoch = parse_ts(ts_raw)
 
-        entry = self._mk(
-            line_no,
+        entry = HyFrameworkEntry(
+            line_no=line_no,
             kind="plain",
             timestamp=ts,
             timestamp_raw=ts_raw,
+            ts_epoch=ts_epoch,
             thread=m.group("thread"),
             level=m.group("level"),
             logger=m.group("logger"),
@@ -218,13 +216,6 @@ class HyFrameworkParser(BaseParser):
         entry.json_func_name = _as_str(data.get("funcName"))
         entry.error_head = entry.json_err_msg or (entry.json_func_name or "")[:200]
         self._in_error = True
-
-    @staticmethod
-    def _mk(line_no: int, **kw) -> HyFrameworkEntry:
-        entry = HyFrameworkEntry(line_no=line_no)
-        for k, v in kw.items():
-            setattr(entry, k, v)
-        return entry
 
 
 def _int_or(s: Optional[str]) -> int:

@@ -6,14 +6,20 @@ extension table, and commits in batches so memory stays bounded even for
 multi-GB logs.
 
 Design notes:
-  * One connection, owned by the thread that calls :meth:`run` (the indexer is
-    not thread-safe; the UI must invoke it from a worker QThread).
+  * Reading is streaming (``for line in fh``) — memory never grows with file
+    size; only the SQLite writes are batched.
+  * Files larger than :data:`_CHUNK_MIN_SIZE` are split into line-aligned byte
+    ranges and parsed in parallel by one process per chunk, so a single huge
+    log uses all cores instead of one.
+  * Indexes are built **after** the bulk copy (temp DBs keep tables only), so
+    every insert doesn't pay incremental index maintenance.
   * ``ts_epoch`` stores integer milliseconds since epoch for fast range scans.
   * Stack-trace continuation lines are grouped under the ERROR headline via
     ``error_id`` so error analysis can pull whole stacks with one query.
 """
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 import tempfile
@@ -26,6 +32,11 @@ from ..parsers.base_parser import BaseParser
 
 _BATCH = 10_000
 
+#: files at/above this size are chunked across worker processes
+_CHUNK_MIN_SIZE = 200 * 1024 * 1024  # 200 MB
+
+# Tables only — indexes are deferred until after the bulk copy (see _INDEXES),
+# so bulk inserts don't pay per-row index maintenance.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -48,6 +59,10 @@ CREATE TABLE IF NOT EXISTS entries (
     error_id INTEGER,
     UNIQUE (file_id, line_no)
 );
+"""
+
+# Created once, after the merge copies all rows.
+_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_entries_file_line ON entries(file_id, line_no);
 CREATE INDEX IF NOT EXISTS idx_entries_ts ON entries(ts_epoch);
 CREATE INDEX IF NOT EXISTS idx_entries_level ON entries(level);
@@ -62,6 +77,63 @@ class IndexResult:
     entries: int = 0
     errors: int = 0
     skipped: int = 0
+
+
+def _detect_encoding(path: str) -> str:
+    """Guess the file encoding from its head.
+
+    UTF-8 first (fast, no conversion); if the head has invalid UTF-8 sequences
+    the file is almost certainly GBK (common for Chinese Windows server logs),
+    so read it as GBK. ``errors="replace"`` still guards stray bytes.
+    """
+    with open(path, "rb") as fh:
+        head = fh.read(64 * 1024)
+    try:
+        head.decode("utf-8")
+        return "utf-8"
+    except UnicodeDecodeError:
+        return "gbk"
+
+
+def _plan_chunks(path: str, max_workers: int) -> list[tuple[str, int, int, int]]:
+    """Split a file into line-aligned byte ranges for parallel parsing.
+
+    Returns ``(path, start_byte, end_byte, start_line_no)`` tuples. ``end_byte``
+    is exclusive and always sits just after a newline; ``start_byte`` is the
+    first byte of the chunk's first full line (0 or the previous ``end_byte``),
+    so a worker can ``seek(start)`` and read aligned lines directly.
+    ``start_line_no`` is the absolute 1-based line number of that first line.
+
+    This scans the file once in binary mode counting lines — a cheap pass
+    (~1 s per GB) relative to the regex parse that follows.
+    """
+    size = os.path.getsize(path)
+    if size < _CHUNK_MIN_SIZE or max_workers <= 1:
+        return [(path, 0, size, 1)]
+    num = min(max_workers, max(1, math.ceil(size / _CHUNK_MIN_SIZE)))
+    if num <= 1:
+        return [(path, 0, size, 1)]
+    target = size / num
+    chunks: list[tuple[str, int, int, int]] = []
+    start = 0
+    line_no = 1
+    with open(path, "rb") as fh:
+        while start < size:
+            chunk_start_line = line_no
+            consumed = 0
+            while consumed < target:
+                raw = fh.readline()
+                if not raw:
+                    break
+                consumed += len(raw)
+                line_no += 1
+            end = start + consumed
+            if consumed == 0 or end >= size:
+                chunks.append((path, start, size, chunk_start_line))
+                break
+            chunks.append((path, start, end, chunk_start_line))
+            start = end
+    return chunks
 
 
 class Indexer:
@@ -83,75 +155,117 @@ class Indexer:
     def run(
         self,
         file_paths: list[str],
-        progress: Optional[Callable[[int, int], None]] = None,
+        progress: Optional[Callable[[int, int, str], None]] = None,
         max_workers: int = 0,
     ) -> IndexResult:
         """Index all files, parsing in parallel.
 
-        Each file is parsed by its own worker thread into a private temporary
-        DB, then all temp DBs are merged into :attr:`db_path`. This keeps
-        SQLite writes conflict-free while parallelising the CPU-heavy parse.
+        Large files are split into line-aligned chunks so a single multi-GB log
+        uses every core. Each chunk is parsed by its own worker into a private
+        temporary DB, then all temp DBs are merged into :attr:`db_path`.
+        A single small file is written straight to the main DB (no merge).
 
-        ``max_workers`` defaults to min(4, cpu_count). Set to 1 to disable
-        parallelism (useful for small files where thread overhead dominates).
+        ``max_workers`` defaults to min(8, cpu_count). Set to 1 to disable
+        parallelism (useful for tiny files where process overhead dominates).
+        ``progress(done_files, total_files, name)`` fires once per *file*.
         """
         self._cancel = False
         os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
 
-        n = len(file_paths)
         if max_workers <= 0:
             import multiprocessing
 
-            max_workers = max(1, min(4, multiprocessing.cpu_count()))
-        max_workers = min(max_workers, n) if n else 1
+            max_workers = max(1, min(8, multiprocessing.cpu_count()))
 
-        # temp per-file dbs
+        # Direct fast path: a single small file → parse straight into the main
+        # DB, skipping the temp-DB + merge double write.
+        if len(file_paths) == 1 and os.path.getsize(file_paths[0]) < _CHUNK_MIN_SIZE:
+            encoding = _detect_encoding(file_paths[0])
+            worker = _FileWorker(
+                self.parser_cls, self._extend_table, self._extend_cols
+            )
+            ins, err, skp = worker.parse_to_db(
+                file_paths[0], self.db_path, encoding=encoding, temp_db=False
+            )
+            return IndexResult(
+                files=[file_paths[0]], entries=ins, errors=err, skipped=skp
+            )
+
+        # Plan chunks: one task per chunk (large files split across cores).
+        plan: list[tuple[str, int, int, int]] = []
+        for p in file_paths:
+            plan.extend(_plan_chunks(p, max_workers))
+        n = len(plan)
+        if n == 0:
+            return IndexResult()
+
         tmp_dbs: list[str] = []
-        for i in range(n):
+        for _ in range(n):
             fd, tmp = tempfile.mkstemp(suffix=".db", prefix="logtmp_")
             os.close(fd)
             tmp_dbs.append(tmp)
 
-        result = IndexResult()
-        done = 0
+        encodings = {p: _detect_encoding(p) for p in file_paths}
 
+        result = IndexResult()
         try:
             # ProcessPool gives real parallelism for the GIL-bound parsing
             # (each worker process has its own GIL and parser instance).
-            # Threads don't speed up pure-Python regex parsing.
             pool_cls = ThreadPoolExecutor if max_workers == 1 else ProcessPoolExecutor
             with pool_cls(max_workers=max_workers) as pool:
-                futs = {
-                    pool.submit(
-                        _parse_file_task,
-                        self.parser_cls,
-                        self._extend_table,
-                        self._extend_cols,
-                        file_paths[i],
-                        tmp_dbs[i],
-                    ): i
-                    for i in range(n)
+                futs = {}
+                for k, (path, start, end, sln) in enumerate(plan):
+                    if start == 0 and end >= os.path.getsize(path):
+                        fn, args = _parse_file_task, (
+                            self.parser_cls,
+                            self._extend_table,
+                            self._extend_cols,
+                            path,
+                            encodings[path],
+                            tmp_dbs[k],
+                        )
+                    else:
+                        fn, args = _parse_chunk_task, (
+                            self.parser_cls,
+                            self._extend_table,
+                            self._extend_cols,
+                            path,
+                            start,
+                            end,
+                            sln,
+                            encodings[path],
+                            tmp_dbs[k],
+                        )
+                    futs[pool.submit(fn, *args)] = k
+
+                # progress fires once per *file* (all its chunks done)
+                file_order = list(dict.fromkeys(p for p, _, _, _ in plan))
+                remaining: dict[str, list[int]] = {
+                    p: [k for k, (pp, _, _, _) in enumerate(plan) if pp == p]
+                    for p in file_order
                 }
+                done_files = 0
                 for fut in futs:
-                    i = futs[fut]
-                    path = file_paths[i]
-                    if progress:
-                        done += 1
-                        progress(done, n, path)
+                    k = futs[fut]
+                    path = plan[k][0]
                     try:
                         ins, err, skp = fut.result()
                     except Exception as exc:
                         ins, err, skp = 0, 0, 0
                         self._last_error = f"{path}: {exc}"
-                    result.files.append(path)
                     result.entries += ins
                     result.errors += err
                     result.skipped += skp
+                    remaining[path].remove(k)
+                    if not remaining[path]:
+                        done_files += 1
+                        if progress:
+                            progress(done_files, len(file_order), path)
                     if self._cancel:
                         pool.shutdown(wait=False, cancel_futures=True)
                         break
 
-            # merge temp dbs into the main db
+            # merge temp dbs into the main db (indexes built at the end)
             if not self._cancel:
                 self._merge(tmp_dbs)
         finally:
@@ -163,6 +277,8 @@ class Indexer:
                             os.remove(p)
                         except OSError:
                             pass
+
+        result.files = list(dict.fromkeys(p for p, _, _, _ in plan))
         return result
 
     # ------------------------------------------------------------------
@@ -170,8 +286,11 @@ class Indexer:
     def _merge(self, tmp_dbs: list[str]) -> None:
         """Create the main DB and merge each temp DB's tables into it.
 
-        Entries keep their original ``file_id`` (sequential per temp db in
-        file order), so per-file scoping works after the merge.
+        Chunks of the same physical file share one ``files`` row (path lookup
+        instead of one row per temp DB). Entries keep their absolute
+        ``line_no``, so per-file scoping works after the merge. Indexes are
+        created once, after all rows are copied, and any stack lines that
+        straddled a chunk boundary get their ``error_id`` backfilled.
         """
         conn = sqlite3.connect(self.db_path)
         try:
@@ -185,7 +304,6 @@ class Indexer:
                     continue
                 try:
                     conn.execute("ATTACH DATABASE ? AS src", (tmp,))
-                    # assign a fresh global file_id for this temp db
                     src_file = conn.execute(
                         "SELECT id, path, size, parser_name FROM src.files "
                         "ORDER BY id LIMIT 1"
@@ -193,11 +311,19 @@ class Indexer:
                     if src_file is None:
                         continue
                     _old_id, path, size, parser_name = src_file
-                    cur = conn.execute(
-                        "INSERT INTO files (path, size, parser_name) VALUES (?,?,?)",
-                        (path, size, parser_name),
-                    )
-                    new_file_id = cur.lastrowid
+                    # Chunk temp DBs of the same file reuse one files row.
+                    existing = conn.execute(
+                        "SELECT id FROM files WHERE path=?", (path,)
+                    ).fetchone()
+                    if existing:
+                        new_file_id = existing[0]
+                    else:
+                        cur = conn.execute(
+                            "INSERT INTO files (path, size, parser_name) "
+                            "VALUES (?,?,?)",
+                            (path, size, parser_name),
+                        )
+                        new_file_id = cur.lastrowid
                     # 先插入 entries（error_id 暂留空），随后回填——
                     # 各临时库的 error_id 是局部 id，直接拷入会导致跨文件串扰。
                     conn.execute(
@@ -245,8 +371,29 @@ class Indexer:
                 finally:
                     conn.execute("DETACH DATABASE src")
                 conn.commit()
+            # Build indexes in one pass now that all rows are copied.
+            conn.executescript(_INDEXES)
+            self._fixup_cross_chunk_errors(conn)
         finally:
             conn.close()
+
+    def _fixup_cross_chunk_errors(self, conn: sqlite3.Connection) -> None:
+        """Attach stack lines whose error headline landed in another chunk.
+
+        The per-temp-DB backfill only sees leaders inside the same chunk; this
+        catches the few lines straddling a chunk boundary. Error leaders are
+        rows whose ``error_id`` points at themselves.
+        """
+        conn.execute(
+            "UPDATE entries SET error_id = ("
+            "  SELECT leader.id FROM entries leader "
+            "  WHERE leader.file_id = entries.file_id "
+            "    AND leader.error_id IS NOT NULL AND leader.id <> entries.id "
+            "    AND leader.line_no < entries.line_no "
+            "  ORDER BY leader.line_no DESC LIMIT 1"
+            ") WHERE kind = 'stack_line' AND error_id IS NULL"
+        )
+        conn.commit()
 
     # ------------------------------------------------------------------
 
@@ -267,22 +414,41 @@ def _parse_file_task(
     extend_table: str,
     extend_cols: list,
     path: str,
+    encoding: str,
     tmp_db: str,
 ) -> tuple[int, int, int]:
     """Module-level task for ProcessPoolExecutor (must be picklable).
 
-    Parses one file into a private temp DB, returning (entries, errors,
+    Parses one whole file into a private temp DB, returning (entries, errors,
     skipped). Each process gets its own parser instance and GIL.
     """
     worker = _FileWorker(parser_cls, extend_table, extend_cols)
-    return worker.parse_to_db(path, tmp_db)
+    return worker.parse_to_db(path, tmp_db, encoding=encoding, temp_db=True)
+
+
+def _parse_chunk_task(
+    parser_cls: type,
+    extend_table: str,
+    extend_cols: list,
+    path: str,
+    start: int,
+    end: int,
+    start_line_no: int,
+    encoding: str,
+    tmp_db: str,
+) -> tuple[int, int, int]:
+    """Parse one line-aligned byte range of a large file into a temp DB."""
+    worker = _FileWorker(parser_cls, extend_table, extend_cols)
+    return worker.parse_chunk_to_db(
+        path, start, end, start_line_no, encoding, tmp_db
+    )
 
 
 class _FileWorker:
-    """Parses a single file into its own temp DB (called from a pool thread).
+    """Parses a file (or one chunk of it) into its own temp DB.
 
     Each worker owns its SQLite connection and parser instance, so parsing
-    and writing for different files run in parallel with no lock contention.
+    and writing for different chunks run in parallel with no lock contention.
     The main DB is assembled afterwards by :meth:`Indexer._merge`.
     """
 
@@ -293,14 +459,54 @@ class _FileWorker:
         self._extend_table = extend_table
         self._extend_cols = extend_cols
 
-    def parse_to_db(self, path: str, db_path: str) -> tuple[int, int, int]:
+    def parse_to_db(
+        self,
+        path: str,
+        db_path: str,
+        encoding: str = "utf-8",
+        temp_db: bool = True,
+    ) -> tuple[int, int, int]:
+        """Parse a whole file into ``db_path``.
+
+        ``temp_db=True`` (default) writes to a throwaway DB: MEMORY journaling,
+        tables only, no indexes — the merge copies the data and builds indexes
+        once. ``temp_db=False`` is the direct-to-main path and also builds the
+        indexes at the end.
+        """
         conn = sqlite3.connect(db_path)
         try:
-            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute(
+                "PRAGMA journal_mode=" + ("MEMORY" if temp_db else "WAL")
+            )
             conn.execute("PRAGMA synchronous=OFF")
+            conn.execute("PRAGMA cache_size=-65536")
             self._schema(conn)
             self._ensure_extend_table(conn)
-            return self._index_one(conn, path)
+            res = self._index_one(conn, path, encoding)
+            if not temp_db:
+                conn.executescript(_INDEXES)
+            return res
+        finally:
+            conn.close()
+
+    def parse_chunk_to_db(
+        self,
+        path: str,
+        start: int,
+        end: int,
+        start_line_no: int,
+        encoding: str,
+        db_path: str,
+    ) -> tuple[int, int, int]:
+        """Parse one byte range ``[start, end)`` of ``path`` into ``db_path``."""
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("PRAGMA journal_mode=MEMORY")
+            conn.execute("PRAGMA synchronous=OFF")
+            conn.execute("PRAGMA cache_size=-65536")
+            self._schema(conn)
+            self._ensure_extend_table(conn)
+            return self._index_chunk(conn, path, start, end, start_line_no, encoding)
         finally:
             conn.close()
 
@@ -316,7 +522,10 @@ class _FileWorker:
             f"(entry_id INTEGER PRIMARY KEY REFERENCES entries(id), {cols})"
         )
 
-    def _index_one(self, conn: sqlite3.Connection, path: str) -> tuple[int, int, int]:
+    def _index_one(
+        self, conn: sqlite3.Connection, path: str, encoding: str
+    ) -> tuple[int, int, int]:
+        """Index a whole file (streaming) into an already-open connection."""
         self._parser.reset()
         cur = conn.cursor()
         file_id = self._file_id(cur, path)
@@ -325,11 +534,11 @@ class _FileWorker:
         errors = 0
         skipped = 0
         current_error_id: Optional[int] = None
-        current_error_ts: Optional[tuple[Optional[str], Optional[int]]] = None
+        current_error_ts: Optional[tuple] = None  # (timestamp_raw, ts, ts_epoch)
         line_no = 0
         batch = 0
 
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        with open(path, encoding=encoding, errors="replace") as fh:
             for raw_line in fh:
                 line_no += 1
                 line = raw_line.rstrip("\n").rstrip("\r")
@@ -339,8 +548,9 @@ class _FileWorker:
                     continue
                 entry.file_path = path
                 if entry.kind == "stack_line" and current_error_ts is not None:
-                    entry.timestamp_raw = current_error_ts[0]
-                    entry.timestamp = current_error_ts[1]
+                    entry.timestamp_raw, entry.timestamp, entry.ts_epoch = (
+                        current_error_ts
+                    )
                 entry_id = self._insert_entry(
                     cur, file_id, entry, current_error_id
                 )
@@ -353,6 +563,80 @@ class _FileWorker:
                     current_error_ts = (
                         entry.timestamp_raw,
                         entry.timestamp,
+                        entry.ts_epoch,
+                    )
+                    errors += 1
+                inserted += 1
+                batch += 1
+                if batch >= _BATCH:
+                    conn.commit()
+                    batch = 0
+
+        conn.commit()
+        return inserted, errors, skipped
+
+    def _index_chunk(
+        self,
+        conn: sqlite3.Connection,
+        path: str,
+        start: int,
+        end: int,
+        start_line_no: int,
+        encoding: str,
+    ) -> tuple[int, int, int]:
+        """Index one line-aligned byte range ``[start, end)`` of ``path``."""
+        self._parser.reset()
+        cur = conn.cursor()
+        file_id = self._file_id(cur, path)
+
+        inserted = 0
+        errors = 0
+        skipped = 0
+        current_error_id: Optional[int] = None
+        current_error_ts: Optional[tuple] = None
+        # 每行处理前先 +1（与 _index_one 一致），故首行须从 start-1 起步
+        line_no = start_line_no - 1
+        batch = 0
+
+        # Binary mode: ``BufferedReader.tell()`` reports the position after the
+        # last consumed line, so ``seek(start)`` + this check lands chunk
+        # boundaries exactly on newlines without double-reading a line.
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            while True:
+                if end and fh.tell() >= end:
+                    break
+                raw_line = fh.readline()
+                if not raw_line:
+                    break
+                line_no += 1
+                line = (
+                    raw_line.rstrip(b"\n")
+                    .rstrip(b"\r")
+                    .decode(encoding, errors="replace")
+                )
+                entry = self._parser.parse_line(line, line_no)
+                if entry is None:
+                    skipped += 1
+                    continue
+                entry.file_path = path
+                if entry.kind == "stack_line" and current_error_ts is not None:
+                    entry.timestamp_raw, entry.timestamp, entry.ts_epoch = (
+                        current_error_ts
+                    )
+                entry_id = self._insert_entry(
+                    cur, file_id, entry, current_error_id
+                )
+                if entry.kind in self._error_group_kinds:
+                    cur.execute(
+                        "UPDATE entries SET error_id=? WHERE id=?",
+                        (entry_id, entry_id),
+                    )
+                    current_error_id = entry_id
+                    current_error_ts = (
+                        entry.timestamp_raw,
+                        entry.timestamp,
+                        entry.ts_epoch,
                     )
                     errors += 1
                 inserted += 1
@@ -371,14 +655,10 @@ class _FileWorker:
         entry: LogEntry,
         current_error_id: Optional[int],
     ) -> int:
-        ts = entry.timestamp
-        ts_epoch = None
-        ts_raw = ""
-        if ts is not None:
-            ts_epoch = int(ts.timestamp() * 1000)
-            ts_raw = ts.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-        elif entry.timestamp_raw:
-            ts_raw = entry.timestamp_raw
+        ts_raw = entry.timestamp_raw or ""
+        ts_epoch = entry.ts_epoch
+        if ts_epoch is None and entry.timestamp is not None:
+            ts_epoch = int(entry.timestamp.timestamp() * 1000)
 
         kind = getattr(entry, "kind", "") or "plain"
         # 只有 stack_line（异常堆栈续行）才归属当前错误组；

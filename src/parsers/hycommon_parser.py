@@ -16,14 +16,12 @@ Stack-trace continuation lines have no timestamp prefix and are classified as
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from typing import Optional
 
 from ..models.hycommon_entry import HyCommonEntry
+from ..utils.timeparse import parse_ts
 from .base_parser import BaseParser
 from .parser_registry import ParserRegistry
-
-_TS_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 
 # 2026-08-06 11:32:04.944 [http-nio-8280-exec-1] WARN  hy.common - msg
 _PREFIX_RE = re.compile(
@@ -95,20 +93,20 @@ class HyCommonParser(BaseParser):
             # Continuation line (stack trace) attached to the current error,
             # or unrelated garbage — classify and let the indexer decide.
             if self._in_error and _STACK_LINE_RE.match(line):
-                return self._mk(line_no, kind="stack_line", message=line.strip())
+                return HyCommonEntry(
+                    line_no=line_no, kind="stack_line", message=line.strip()
+                )
             return None
 
         ts_raw = m.group("ts")
-        try:
-            ts = datetime.strptime(ts_raw, _TS_FORMAT)
-        except ValueError:
-            ts = None
+        ts, ts_epoch = parse_ts(ts_raw)
 
-        entry = self._mk(
-            line_no,
+        entry = HyCommonEntry(
+            line_no=line_no,
             kind="plain",
             timestamp=ts,
             timestamp_raw=ts_raw,
+            ts_epoch=ts_epoch,
             thread=m.group("thread"),
             level=m.group("level"),
             logger=m.group("logger"),
@@ -159,13 +157,6 @@ class HyCommonParser(BaseParser):
         entry.params = m.group("params").strip()
         entry.latency = _int_or(m.group("latency"))
         self._in_error = False
-
-    @staticmethod
-    def _mk(line_no: int, **kw) -> HyCommonEntry:
-        entry = HyCommonEntry(line_no=line_no)
-        for k, v in kw.items():
-            setattr(entry, k, v)
-        return entry
 
 
 def _int_or(s: Optional[str]) -> int:
