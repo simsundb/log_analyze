@@ -366,8 +366,10 @@ class HyCommonHtmlExporter(HtmlExporter):
     def _slow_sql_table(self, rows: list[dict], full: bool = True) -> str:
         """慢 SQL 表格。前 10 条用可展开的完整 SQL 块，其余截断。"""
         head = ("<th>最大耗时</th><th>平均耗时</th><th>调用次数</th>"
-                "<th>调用参数</th><th>SQL 语句</th>")
+                "<th>最大行数</th><th>平均行数</th>"
+                "<th>最大行数参数</th><th>SQL 语句</th>")
         colgroup = ("<colgroup>"
+                    "<col class='w-col-num'><col class='w-col-num'>"
                     "<col class='w-col-num'><col class='w-col-num'>"
                     "<col class='w-col-num'><col class='w-col-param'>"
                     "<col class='w-col-sql'></colgroup>")
@@ -383,11 +385,13 @@ class HyCommonHtmlExporter(HtmlExporter):
                 )
             else:
                 sql_cell = f'<div class="sqlfull"><pre class="sqlpre">{_esc(sql_disp)}</pre></div>'
-            params = f'<span class="param-text">{_esc(r.get("sample_params", "") or "")}</span>'
+            params = f'<span class="param-text">{_esc(r.get("max_rows_params", "") or "")}</span>'
             body += (
                 f"<tr><td>{_fmt_ms(r['max_latency'])}</td>"
                 f"<td>{_fmt_ms(r['avg_latency'])}</td>"
                 f"<td>{_fmt_num(r['calls'])}</td>"
+                f"<td>{_fmt_num(r['max_rows'])}</td>"
+                f"<td>{_fmt_num(r['avg_rows'])}</td>"
                 f"<td>{params}</td>"
                 f"<td>{sql_cell}</td></tr>"
             )

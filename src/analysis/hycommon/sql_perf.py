@@ -95,10 +95,19 @@ class SqlPerfAnalyzer:
             " WHERE d2.sql = d.sql AND e2.file_id = e.file_id "
             "   AND d2.latency >= 0 "
             " ORDER BY d2.latency DESC LIMIT 1) AS sample_params, "
+            # 同一归一化 SQL 会被不同参数执行多次，返回行数也随之不同——
+            # 单纯累加（total_rows）会把「执行次数 × 单次行数」混在一起。
+            # 额外给出单次最大行数及其对应参数，方便定位把结果集拉爆的那组入参。
+            "(SELECT d2.params FROM hycommon d2 JOIN entries e2 ON e2.id = d2.entry_id "
+            " WHERE d2.sql = d.sql AND e2.file_id = e.file_id "
+            "   AND d2.row_count >= 0 "
+            " ORDER BY d2.row_count DESC, d2.latency DESC LIMIT 1) AS max_rows_params, "
             "COUNT(*) calls, "
             "COALESCE(AVG(d.latency),0) avg_latency, "
             "COALESCE(MAX(d.latency),0) max_latency, "
-            "COALESCE(SUM(d.row_count),0) total_rows "
+            "COALESCE(SUM(d.row_count),0) total_rows, "
+            "COALESCE(MAX(d.row_count),0) max_rows, "
+            "COALESCE(AVG(d.row_count),0) avg_rows "
             "FROM entries e JOIN hycommon d ON d.entry_id = e.id "
             f"{where} AND d.latency >= 0 "
             "GROUP BY d.sql ORDER BY max_latency DESC"
@@ -120,6 +129,16 @@ class SqlPerfAnalyzer:
                     m["avg_latency"] * (m["calls"] - r["calls"])
                     + r["avg_latency"] * r["calls"]
                 ) / m["calls"] if m["calls"] else 0
+                # 平均返回行数同样按调用次数加权；最大行数取各变体最大值，
+                # 并记录达到最大行数的那组入参。
+                m["avg_rows"] = (
+                    m["avg_rows"] * (m["calls"] - r["calls"])
+                    + r["avg_rows"] * r["calls"]
+                ) / m["calls"] if m["calls"] else 0
+                if r["max_rows"] >= m["max_rows"]:
+                    m["max_rows"] = r["max_rows"]
+                    if r.get("max_rows_params"):
+                        m["max_rows_params"] = r["max_rows_params"]
                 m["sql"] = key
                 m["sample"] = m.get("sample") or r["sql"]
                 if not m.get("sample_params"):
@@ -129,10 +148,13 @@ class SqlPerfAnalyzer:
                     "sql": key,
                     "sample": r["sql"],
                     "sample_params": r.get("sample_params", ""),
+                    "max_rows_params": r.get("max_rows_params", ""),
                     "calls": r["calls"],
                     "avg_latency": r["avg_latency"],
                     "max_latency": r["max_latency"],
                     "total_rows": r["total_rows"],
+                    "max_rows": r["max_rows"],
+                    "avg_rows": r["avg_rows"],
                 }
         return sorted(merged.values(), key=lambda x: x["max_latency"], reverse=True)[:limit]
 

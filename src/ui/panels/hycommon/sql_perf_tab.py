@@ -40,13 +40,16 @@ class SqlPerfTab(QWidget):
 
         self._hist = ChartWidget()
 
+        # 同一归一化 SQL 会被不同参数执行多次、返回行数不同：
+        # 显示单次最大/平均行数（而非累加和），并给出达到最大行数的那组参数。
         self._slow_table = DetailTableView([
             ("max_latency", "最大耗时", 90),
             ("avg_latency", "平均耗时", 90),
             ("calls", "调用次数", 75),
-            ("total_rows", "返回行数", 75),
+            ("max_rows", "最大行数", 70),
+            ("avg_rows", "平均行数", 70),
             ("param_count", "参数数量", 70),
-            ("sample_params", "调用参数", 160),
+            ("max_rows_params", "最大行数参数", 160),
             ("sql", "SQL 语句", 440),
         ])
 
@@ -106,7 +109,7 @@ class SqlPerfTab(QWidget):
         if min_ms is not None:
             slow = [r for r in slow if r["max_latency"] >= min_ms]
         for r in slow:
-            r["param_count"] = _param_count(r.get("sample_params", ""))
+            r["param_count"] = _param_count(r.get("max_rows_params", ""))
         self._slow_table.set_data(slow[:20])
 
         details = self.analyzers.sql.details(limit=500)
