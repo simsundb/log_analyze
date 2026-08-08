@@ -157,13 +157,22 @@ class Indexer:
         file_paths: list[str],
         progress: Optional[Callable[[int, int, str], None]] = None,
         max_workers: int = 0,
+        max_tasks_per_batch: int = 0,
     ) -> IndexResult:
-        """Index all files, parsing in parallel.
+        """Index all files, parsing in parallel, in bounded batches.
 
         Large files are split into line-aligned chunks so a single multi-GB log
         uses every core. Each chunk is parsed by its own worker into a private
-        temporary DB, then all temp DBs are merged into :attr:`db_path`.
+        temporary DB, then the chunk DBs are merged into :attr:`db_path`.
         A single small file is written straight to the main DB (no merge).
+
+        Selecting *many* files at once is handled by batching: the parse plan is
+        cut into batches of at most ``max_tasks_per_batch`` chunk tasks
+        (default ``max_workers * 4``). Only the current batch's temp DBs exist
+        on disk at a time, and each batch is merged (plus a WAL checkpoint)
+        before the next starts — so disk usage, temp-DB count and the merge WAL
+        stay bounded no matter how many files are selected. Indexes are built
+        once, after the final batch.
 
         ``max_workers`` defaults to min(8, cpu_count). Set to 1 to disable
         parallelism (useful for tiny files where process overhead dominates).
@@ -176,6 +185,8 @@ class Indexer:
             import multiprocessing
 
             max_workers = max(1, min(8, multiprocessing.cpu_count()))
+        if max_tasks_per_batch <= 0:
+            max_tasks_per_batch = max_workers * 4
 
         # Direct fast path: a single small file → parse straight into the main
         # DB, skipping the temp-DB + merge double write.
@@ -191,107 +202,28 @@ class Indexer:
                 files=[file_paths[0]], entries=ins, errors=err, skipped=skp
             )
 
-        # Plan chunks: one task per chunk (large files split across cores).
+        # 轻量切块计划（小文件不读内容直接单块，仅大文件扫描一次数行），
+        # 再按 chunk 任务数切成多个小批次，一批解析完就合并入库、清理临时库，
+        # 再做下一批——文件再多也不会一次性撑满磁盘/内存。
+        encodings = {p: _detect_encoding(p) for p in file_paths}
         plan: list[tuple[str, int, int, int]] = []
         for p in file_paths:
             plan.extend(_plan_chunks(p, max_workers))
-        n = len(plan)
-        if n == 0:
+        if not plan:
             return IndexResult()
+        batches = [
+            plan[i : i + max_tasks_per_batch]
+            for i in range(0, len(plan), max_tasks_per_batch)
+        ]
 
-        tmp_dbs: list[str] = []
-        for _ in range(n):
-            fd, tmp = tempfile.mkstemp(suffix=".db", prefix="logtmp_")
-            os.close(fd)
-            tmp_dbs.append(tmp)
-
-        encodings = {p: _detect_encoding(p) for p in file_paths}
-
+        file_order = list(dict.fromkeys(p for p, _, _, _ in plan))
+        remaining: dict[str, int] = {
+            p: sum(1 for pp, _, _, _ in plan if pp == p) for p in file_order
+        }
+        done_files = 0
         result = IndexResult()
-        try:
-            # ProcessPool gives real parallelism for the GIL-bound parsing
-            # (each worker process has its own GIL and parser instance).
-            pool_cls = ThreadPoolExecutor if max_workers == 1 else ProcessPoolExecutor
-            with pool_cls(max_workers=max_workers) as pool:
-                futs = {}
-                for k, (path, start, end, sln) in enumerate(plan):
-                    if start == 0 and end >= os.path.getsize(path):
-                        fn, args = _parse_file_task, (
-                            self.parser_cls,
-                            self._extend_table,
-                            self._extend_cols,
-                            path,
-                            encodings[path],
-                            tmp_dbs[k],
-                        )
-                    else:
-                        fn, args = _parse_chunk_task, (
-                            self.parser_cls,
-                            self._extend_table,
-                            self._extend_cols,
-                            path,
-                            start,
-                            end,
-                            sln,
-                            encodings[path],
-                            tmp_dbs[k],
-                        )
-                    futs[pool.submit(fn, *args)] = k
 
-                # progress fires once per *file* (all its chunks done)
-                file_order = list(dict.fromkeys(p for p, _, _, _ in plan))
-                remaining: dict[str, list[int]] = {
-                    p: [k for k, (pp, _, _, _) in enumerate(plan) if pp == p]
-                    for p in file_order
-                }
-                done_files = 0
-                for fut in futs:
-                    k = futs[fut]
-                    path = plan[k][0]
-                    try:
-                        ins, err, skp = fut.result()
-                    except Exception as exc:
-                        ins, err, skp = 0, 0, 0
-                        self._last_error = f"{path}: {exc}"
-                    result.entries += ins
-                    result.errors += err
-                    result.skipped += skp
-                    remaining[path].remove(k)
-                    if not remaining[path]:
-                        done_files += 1
-                        if progress:
-                            progress(done_files, len(file_order), path)
-                    if self._cancel:
-                        pool.shutdown(wait=False, cancel_futures=True)
-                        break
-
-            # merge temp dbs into the main db (indexes built at the end)
-            if not self._cancel:
-                self._merge(tmp_dbs)
-        finally:
-            for tmp in tmp_dbs:
-                for suf in ("", "-wal", "-shm"):
-                    p = tmp + suf
-                    if os.path.exists(p):
-                        try:
-                            os.remove(p)
-                        except OSError:
-                            pass
-
-        result.files = list(dict.fromkeys(p for p, _, _, _ in plan))
-        return result
-
-    # ------------------------------------------------------------------
-
-    def _merge(self, tmp_dbs: list[str]) -> None:
-        """Create the main DB and merge each temp DB's tables into it.
-
-        Chunks of the same physical file share one ``files`` row (path lookup
-        instead of one row per temp DB). Entries keep their absolute
-        ``line_no``, so per-file scoping works after the merge. Indexes are
-        created once, after all rows are copied, and any stack lines that
-        straddled a chunk boundary get their ``error_id`` backfilled.
-        """
+        # 主库 schema 只建一次；各批只合并数据，索引在全部批次结束后统一建。
         conn = sqlite3.connect(self.db_path)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
@@ -299,83 +231,182 @@ class Indexer:
             conn.execute("PRAGMA cache_size=-65536")
             conn.executescript(_SCHEMA)
             self._ensure_extend_table(conn)
-            for tmp in tmp_dbs:
-                if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
-                    continue
-                try:
-                    conn.execute("ATTACH DATABASE ? AS src", (tmp,))
-                    src_file = conn.execute(
-                        "SELECT id, path, size, parser_name FROM src.files "
-                        "ORDER BY id LIMIT 1"
-                    ).fetchone()
-                    if src_file is None:
-                        continue
-                    _old_id, path, size, parser_name = src_file
-                    # Chunk temp DBs of the same file reuse one files row.
-                    existing = conn.execute(
-                        "SELECT id FROM files WHERE path=?", (path,)
-                    ).fetchone()
-                    if existing:
-                        new_file_id = existing[0]
-                    else:
-                        cur = conn.execute(
-                            "INSERT INTO files (path, size, parser_name) "
-                            "VALUES (?,?,?)",
-                            (path, size, parser_name),
-                        )
-                        new_file_id = cur.lastrowid
-                    # 先插入 entries（error_id 暂留空），随后回填——
-                    # 各临时库的 error_id 是局部 id，直接拷入会导致跨文件串扰。
-                    conn.execute(
-                        "INSERT INTO entries "
-                        "(file_id, line_no, ts, ts_epoch, level, thread, "
-                        "logger, kind, message, raw, error_id) "
-                        "SELECT ?, line_no, ts, ts_epoch, level, thread, "
-                        "logger, kind, message, raw, NULL FROM src.entries "
-                        "WHERE file_id = ?",
-                        (new_file_id, _old_id),
-                    )
-                    # 回填 error_id：对每条 src 记录，若其 error_id 指向某
-                    # 错误头行（src 局部 id），则把主库同 file_id + 同 line_no
-                    # 的新行的 error_id 指向该错误头行在主库的新 id。
-                    conn.execute(
-                        "UPDATE entries SET error_id = ("
-                        "  SELECT ml.id FROM src.entries s "
-                        "  JOIN src.entries s_leader ON s_leader.id = s.error_id "
-                        "  JOIN entries ml ON ml.file_id = ? "
-                        "    AND ml.line_no = s_leader.line_no "
-                        "  WHERE s.file_id = ? AND s.line_no = entries.line_no "
-                        ") WHERE file_id = ? AND error_id IS NULL AND EXISTS ("
-                        "  SELECT 1 FROM src.entries s "
-                        "  WHERE s.file_id = ? AND s.line_no = entries.line_no "
-                        "    AND s.error_id IS NOT NULL"
-                        ")",
-                        (new_file_id, _old_id, new_file_id, _old_id),
-                    )
-                    if self._extend_table:
-                        # map src entry ids to new main-db entry ids via the
-                        # unique (file_id, line_no) key
-                        cols = ", ".join(c for c, _ in self._extend_cols)
-                        conn.execute(
-                            f"INSERT INTO {self._extend_table} "
-                            f"(entry_id, {cols}) "
-                            f"SELECT e.id, d.{cols} "
-                            f"FROM src.{self._extend_table} d "
-                            f"JOIN src.entries se ON se.id = d.entry_id "
-                            f"JOIN entries e ON e.file_id = ? "
-                            f"AND e.line_no = se.line_no "
-                            f"WHERE se.file_id = ?",
-                            (new_file_id, _old_id),
-                        )
-                    conn.commit()
-                finally:
-                    conn.execute("DETACH DATABASE src")
+            conn.commit()
+
+            # ProcessPool gives real parallelism for the GIL-bound parsing
+            # (each worker process has its own GIL and parser instance).
+            pool_cls = ThreadPoolExecutor if max_workers == 1 else ProcessPoolExecutor
+            with pool_cls(max_workers=max_workers) as pool:
+                for batch in batches:
+                    if self._cancel:
+                        break
+                    tmp_dbs: list[str] = []
+                    for _ in range(len(batch)):
+                        fd, tmp = tempfile.mkstemp(suffix=".db", prefix="logtmp_")
+                        os.close(fd)
+                        tmp_dbs.append(tmp)
+                    try:
+                        futs = {}
+                        for k, (path, start, end, sln) in enumerate(batch):
+                            if start == 0 and end >= os.path.getsize(path):
+                                fn, args = _parse_file_task, (
+                                    self.parser_cls,
+                                    self._extend_table,
+                                    self._extend_cols,
+                                    path,
+                                    encodings[path],
+                                    tmp_dbs[k],
+                                )
+                            else:
+                                fn, args = _parse_chunk_task, (
+                                    self.parser_cls,
+                                    self._extend_table,
+                                    self._extend_cols,
+                                    path,
+                                    start,
+                                    end,
+                                    sln,
+                                    encodings[path],
+                                    tmp_dbs[k],
+                                )
+                            futs[pool.submit(fn, *args)] = k
+
+                        # progress fires once per *file* (all its chunks done,
+                        # possibly across batches for a very large file).
+                        for fut in futs:
+                            k = futs[fut]
+                            path = batch[k][0]
+                            try:
+                                ins, err, skp = fut.result()
+                            except Exception as exc:
+                                ins, err, skp = 0, 0, 0
+                                self._last_error = f"{path}: {exc}"
+                            result.entries += ins
+                            result.errors += err
+                            result.skipped += skp
+                            remaining[path] -= 1
+                            if remaining[path] == 0:
+                                done_files += 1
+                                if progress:
+                                    progress(done_files, len(file_order), path)
+                            if self._cancel:
+                                pool.shutdown(wait=False, cancel_futures=True)
+                                break
+
+                        if not self._cancel:
+                            self._merge(conn, tmp_dbs)
+                            # 每批合并后强制 checkpoint，限制 WAL 峰值大小
+                            try:
+                                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                            except sqlite3.OperationalError:
+                                pass
+                    finally:
+                        for tmp in tmp_dbs:
+                            for suf in ("", "-wal", "-shm"):
+                                p = tmp + suf
+                                if os.path.exists(p):
+                                    try:
+                                        os.remove(p)
+                                    except OSError:
+                                        pass
+                    if self._cancel:
+                        break
+
+            # 全部批次完成：最后统一建索引 + 跨块错误回填
+            if not self._cancel:
+                conn.executescript(_INDEXES)
+                self._fixup_cross_chunk_errors(conn)
                 conn.commit()
-            # Build indexes in one pass now that all rows are copied.
-            conn.executescript(_INDEXES)
-            self._fixup_cross_chunk_errors(conn)
         finally:
             conn.close()
+
+        result.files = file_order
+        return result
+
+    # ------------------------------------------------------------------
+
+    def _merge(self, conn: sqlite3.Connection, tmp_dbs: list[str]) -> None:
+        """Merge each temp DB's tables into the open main connection.
+
+        Schema and indexes are managed by :meth:`run` (schema once up front,
+        indexes after the final batch), so this only copies rows. Chunks of the
+        same physical file share one ``files`` row (path lookup instead of one
+        row per temp DB). Entries keep their absolute ``line_no``, so per-file
+        scoping works after the merge. Stack lines that straddled a chunk
+        boundary get their ``error_id`` backfilled by the later
+        ``_fixup_cross_chunk_errors`` pass.
+        """
+        for tmp in tmp_dbs:
+            if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
+                continue
+            try:
+                conn.execute("ATTACH DATABASE ? AS src", (tmp,))
+                src_file = conn.execute(
+                    "SELECT id, path, size, parser_name FROM src.files "
+                    "ORDER BY id LIMIT 1"
+                ).fetchone()
+                if src_file is None:
+                    continue
+                _old_id, path, size, parser_name = src_file
+                # Chunk temp DBs of the same file reuse one files row.
+                existing = conn.execute(
+                    "SELECT id FROM files WHERE path=?", (path,)
+                ).fetchone()
+                if existing:
+                    new_file_id = existing[0]
+                else:
+                    cur = conn.execute(
+                        "INSERT INTO files (path, size, parser_name) "
+                        "VALUES (?,?,?)",
+                        (path, size, parser_name),
+                    )
+                    new_file_id = cur.lastrowid
+                # 先插入 entries（error_id 暂留空），随后回填——
+                # 各临时库的 error_id 是局部 id，直接拷入会导致跨文件串扰。
+                conn.execute(
+                    "INSERT INTO entries "
+                    "(file_id, line_no, ts, ts_epoch, level, thread, "
+                    "logger, kind, message, raw, error_id) "
+                    "SELECT ?, line_no, ts, ts_epoch, level, thread, "
+                    "logger, kind, message, raw, NULL FROM src.entries "
+                    "WHERE file_id = ?",
+                    (new_file_id, _old_id),
+                )
+                # 回填 error_id：对每条 src 记录，若其 error_id 指向某
+                # 错误头行（src 局部 id），则把主库同 file_id + 同 line_no
+                # 的新行的 error_id 指向该错误头行在主库的新 id。
+                conn.execute(
+                    "UPDATE entries SET error_id = ("
+                    "  SELECT ml.id FROM src.entries s "
+                    "  JOIN src.entries s_leader ON s_leader.id = s.error_id "
+                    "  JOIN entries ml ON ml.file_id = ? "
+                    "    AND ml.line_no = s_leader.line_no "
+                    "  WHERE s.file_id = ? AND s.line_no = entries.line_no "
+                    ") WHERE file_id = ? AND error_id IS NULL AND EXISTS ("
+                    "  SELECT 1 FROM src.entries s "
+                    "  WHERE s.file_id = ? AND s.line_no = entries.line_no "
+                    "    AND s.error_id IS NOT NULL"
+                    ")",
+                    (new_file_id, _old_id, new_file_id, _old_id),
+                )
+                if self._extend_table:
+                    # map src entry ids to new main-db entry ids via the
+                    # unique (file_id, line_no) key
+                    cols = ", ".join(c for c, _ in self._extend_cols)
+                    conn.execute(
+                        f"INSERT INTO {self._extend_table} "
+                        f"(entry_id, {cols}) "
+                        f"SELECT e.id, d.{cols} "
+                        f"FROM src.{self._extend_table} d "
+                        f"JOIN src.entries se ON se.id = d.entry_id "
+                        f"JOIN entries e ON e.file_id = ? "
+                        f"AND e.line_no = se.line_no "
+                        f"WHERE se.file_id = ?",
+                        (new_file_id, _old_id),
+                    )
+                conn.commit()
+            finally:
+                conn.execute("DETACH DATABASE src")
 
     def _fixup_cross_chunk_errors(self, conn: sqlite3.Connection) -> None:
         """Attach stack lines whose error headline landed in another chunk.
