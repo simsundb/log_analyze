@@ -80,19 +80,36 @@ class IndexResult:
 
 
 def _detect_encoding(path: str) -> str:
-    """Guess the file encoding from its head.
+    """Guess the file encoding from a few byte samples across the file.
 
-    UTF-8 first (fast, no conversion); if the head has invalid UTF-8 sequences
-    the file is almost certainly GBK (common for Chinese Windows server logs),
-    so read it as GBK. ``errors="replace"`` still guards stray bytes.
+    Chinese Windows server logs are usually GBK. A head-only check is
+    unreliable: a GBK log whose opening is ASCII-heavy (timestamps, SQL) can
+    pass a UTF-8 probe while Chinese appears later in the file, garbling it.
+    So probe the head, middle and tail — if any sample contains invalid UTF-8
+    sequences, read the whole file as GBK. ``errors="replace"`` still guards
+    stray bytes.
     """
+    size = os.path.getsize(path)
     with open(path, "rb") as fh:
-        head = fh.read(64 * 1024)
+        # 文件头：从偏移 0 直接取样（小文件单行也能覆盖）。
+        if not _sample_is_utf8(fh.read(64 * 1024)):
+            return "gbk"
+        # 中部/尾部：seek 后先丢弃半行对齐到行首，避免切断多字节字符。
+        for pos in (0.5, 0.9):
+            fh.seek(int(size * pos))
+            fh.readline()
+            if not _sample_is_utf8(fh.read(64 * 1024)):
+                return "gbk"
+    return "utf-8"
+
+
+def _sample_is_utf8(data: bytes) -> bool:
+    """True if ``data`` strictly decodes as UTF-8 (empty counts as valid)."""
     try:
-        head.decode("utf-8")
-        return "utf-8"
+        data.decode("utf-8")
+        return True
     except UnicodeDecodeError:
-        return "gbk"
+        return False
 
 
 def _plan_chunks(path: str, max_workers: int) -> list[tuple[str, int, int, int]]:
