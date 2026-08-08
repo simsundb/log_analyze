@@ -2,7 +2,7 @@
 
 基于 Python + PySide6 的日志分析桌面工具，专为解析 HyCommon 格式日志（约 5GB / 152 个文件）设计。支持多日志类型扩展、GB 级大文件流式处理、多维度分析及 HTML 报告导出。
 
-> 当前进度：**Phase 3 已完成**（并行分析 + 一文件一报告 + HTML 导出/压缩包），Phase 4 Excel 导出、索引缓存待做。
+> 当前进度：**Phase 3 已完成**（并行分析 + 一文件一报告 + HTML 导出/压缩包）、**Phase 3.5 已完成**（错误解析错误块模型 + 解析性能优化）。Phase 4 Excel 导出、索引缓存待做。
 
 ---
 
@@ -11,6 +11,7 @@
 - 📂 **多格式扩展**：插件化解析器注册，新增日志类型只需实现 Parser + Panel，主框架零改动（内置 HyCommon / HyFramework 两种）
 - 🚀 **高性能处理**：多进程并行解析（多文件加速 ~1.7x）+ SQLite 索引，支持 GB 级文件
 - 📊 **多维度分析**：概览 / SQL 性能 / 接口统计 / 错误分析 / 大结果集（每个维度含汇总卡片 + 明细表格 + 图表，支持阈值过滤）
+- 🧩 **错误块解析**：两个时间戳之间的一段错误整体解析，解析期提取异常类型 / `Caused by:` 链 / 根因 / 触发 SQL；统计直接按根因聚合（不扫堆栈），参数警告 / 远程调用噪音解析期丢弃
 - 📈 **可视化图表**：Matplotlib 嵌入式图表，类别超 10 自动聚合为「其他」，统一美观配色
 - 💾 **报告导出**：单文件直接导出 HTML 报告；导出全部为一个压缩包内含各文件 HTML
 - 🔍 **原始日志浏览**：虚拟滚动表格，100 万行仅缓存 5 个数据块，内存有界
@@ -24,7 +25,7 @@
 ## 安装与运行
 
 ```bash
-# 使用项目自带虚拟环境（Python 3.12.13）
+# 使用项目自带虚拟环境（Python 3.12.10）
 source venv/bin/activate
 
 # 安装依赖
@@ -110,15 +111,14 @@ python main.py
    - **分析概览**：总记录数、级别分布、消息类型分布、每小时请求量
    - **SQL 性能**：慢 SQL Top20（可设最低耗时过滤、显示调用参数）、耗时分布直方图、P50/P90/P95/P99 百分位、逐条 SQL 明细（按 SQL+参数去重）
    - **接口统计**：热点接口、最慢接口（可设最小调用次数过滤）、双击接口查看其 SQL 明细
-   - **错误分析**：错误类型分布、错误分组（前 20 条）、双击查看完整堆栈
+   - **错误分析**：错误类型分布、错误分组（前 20 条）、双击查看完整堆栈（错误按块解析，根因/触发 SQL 在解析期提取）
    - **大结果集**：超过阈值的大结果集查询列表（可设最低行数过滤）
    - **文件大小**：状态栏显示当前文件大小（KB/MB）与记录数，HyCommon/HyFramework 通用
 
    **HyFramework 日志**（框架/服务间调用为主）：
-   - **分析概览**：总记录数、服务调用数、错误数、配置警告数、时间范围
-   - **服务调用**：按服务应用聚合调用次数/平均耗时/最大耗时、慢调用明细（可设耗时阈值）
-   - **错误分析**：请求错误/资源错误分类、**按根因聚合**（Caused by 最深层 + 触发 SQL，重点）、按 URL 聚合、按消息聚合、错误明细（双击看堆栈）
-   - **配置警告**：未配置的应用参数统计（如 showServerName）+ 时序
+   - **分析概览**：总记录数、错误数、时间范围（远程调用/参数警告已解析期丢弃，相关卡片恒为 0）
+   - **错误分析**（根因分析 / 错误明细 / 完整堆栈 三 Tab）：错误按**错误块**解析（两时间戳间为一段），根因分析页按**根因聚合**（最深层 Caused by + 触发 SQL，重点）+ 错误类别分布；明细页按 URL 聚合 + **按根因去重**的错误列表（双击查看整段堆栈）
+   - **服务调用**：⚠️ 已失效——远程调用日志已在解析期丢弃，此 Tab 恒为空（保留但无数据）
 
    **通用**：
    - **长内容查看**：明细表格中悬停单元格显示完整内容（tooltip）；双击任意行弹出详情对话框——短字段紧凑网格展示、长内容（SQL/错误/堆栈）独占 Tab 占满窗口，可滚动、可复制
@@ -160,16 +160,22 @@ python main.py
 log_analyze/
 ├── main.py                     # 入口
 ├── requirements.txt
+├── applog/                     # 程序运行日志（log_analyze.log）
 ├── hycommon/                   # 原始日志（152 个文件，约 5GB）
 └── src/
     ├── app.py                  # QApplication + 全局样式
     ├── models/
     │   ├── log_entry.py        # 基类: line_no, timestamp, level, thread...
-    │   └── hycommon_entry.py   # +sql, latency, row_count, api_url...
+    │   ├── hycommon_entry.py   # +sql, latency, row_count, api_url...
+    │   └── hyframework_entry.py # +req_url/err_msg/service_app + 根因/触发SQL列
     ├── parsers/
-    │   ├── base_parser.py      # 抽象接口 (can_parse / parse_line / reset)
+    │   ├── base_parser.py      # 抽象接口 (can_parse / parse_line / flush / reset)
     │   ├── parser_registry.py  # 自动发现注册
-    │   └── hycommon_parser.py  # HyCommon 解析器
+    │   ├── hycommon_parser.py  # HyCommon 解析器（错误块 + DBCall）
+    │   └── hyframework_parser.py # HyFramework 解析器（错误块 + 噪音丢弃）
+    ├── utils/
+    │   ├── exc_chain.py        # 错误块/Caused by 链/根因/触发SQL 共享工具
+    │   └── timeparse.py        # 快速时间戳解析
     ├── storage/
     │   ├── indexer.py          # 并行索引到 SQLite (多进程/临时库合并/WAL)
     │   └── query_engine.py     # 全部查询封装 + Filters
@@ -188,9 +194,11 @@ log_analyze/
     │   └── panels/
     │       ├── base_panel.py       # 抽象面板基类
     │       ├── panel_registry.py   # 面板注册表
-    │       └── hycommon/           # HyCommon 分析面板 (5个Tab)
+    │       ├── hycommon/           # HyCommon 分析面板
+    │       └── hyframework/        # HyFramework 分析面板（概览/错误分析三Tab）
     ├── analysis/
-    │   └── hycommon/           # 分析器 (sql_perf, error_stats, service_stats, time_series, large_result)
+    │   ├── hycommon/           # 分析器 (sql_perf, error_stats, service_stats, time_series, large_result)
+    │   └── hyframework/        # 分析器 (framework_error 根因/触发SQL, service_call, param_warn)
     └── export/                 # HTML 报告导出 + 压缩包打包 (单文件/全部两级)
 ```
 
@@ -204,7 +212,9 @@ log_analyze/
 | **SQLite 索引** | `WAL` 模式 + `synchronous=OFF` + 每 1 万行批量提交；ts/level/kind/error_id 建索引 |
 | **查询下推** | 筛选、聚合全部在 SQL 完成，Python 层不遍历 |
 | **虚拟滚动** | `QTableView` + 自定义模型，每 500 行一个块按需从 DB 拉取，内存有界 |
-| **错误分组** | 堆栈行继承所属 ERROR 头部的时间戳与 `error_id`，一次 JOIN 取整条堆栈 |
+| **错误块解析** | 两时间戳间的一段错误整体归组（块缓冲 + `flush`）；异常类型/根因/触发 SQL 在解析期提取成列，统计 GROUP BY 直查列，不重读堆栈 |
+| **大文件切块** | 大文件按块切分并行解析，延迟建索引 + 快速时间戳解析 |
+| **错误分组** | 堆栈行继承所属错误块头部的时间戳与 `error_id`，一次 JOIN 取整段堆栈 |
 | **每文件独立报告** | 多文件索引到同一库，通过 `Filters.file_ids` 限定各文件报告范围 |
 
 ### 实测数据（macOS / 2×100MB 文件 / 200 万行）
@@ -267,7 +277,7 @@ class NewLogPanel(BasePanel):
 2. **大结果集警告**
    `查询语句：... 返回的记录数过大,超过<N>！ 查询参数为：... 查询共耗时：<n>毫秒`
 
-3. **ERROR + Java 堆栈**（多行，无时间戳的续行归类为堆栈）
+3. **ERROR + Java 堆栈**（多行，按**错误块**解析：时间戳行 + 后续无时间戳续行整段归为一个错误，捕获 `Caused by:` 链 / 根因 / 触发 SQL，`at ...` 帧仅留明细查看）
 
 ---
 
@@ -277,22 +287,23 @@ class NewLogPanel(BasePanel):
 2026-08-06 11:12:55.428 [http-nio-8280-exec-3] WARN  hy.framework - <消息体>
 ```
 
-消息体五类模式：
+消息体分类（错误统一按**错误块**解析：时间戳行 + 后续无时间戳续行整段归为一个错误，解析期提取异常类型 / `Caused by:` 链 / 根因 / 触发 SQL）：
 
-1. **应用参数未配置警告**（高频，可忽略）
-   `没有配置指定的应用参数：showServerName，将使用默认的配置`
-
-2. **远程服务调用**（DEBUG，含服务应用与耗时）
-   `调用远程服务:,服务应用:gbc-cssc-appealprocess-service,服务耗时:12698ms`
-
-3. **请求出错**（ERROR）
+1. **请求出错**（ERROR）
    `请求[/mk-ams-sv/wtcl/ywcl/queryRelaWo]出错，errCode=-1，errMsg=Cannot invoke ...`
 
-4. **资源请求出错**（ERROR）
+2. **资源请求出错**（ERROR）
    `资源请求【http://...】出错，错误详情：DropController.getDropFromDB`
 
-5. **结构化 JSON 错误**（ERROR，单行 JSON）
+3. **结构化 JSON 错误**（ERROR，单行 JSON）
    含 `serviceUrl` / `errMsg` / `errStack` / `chainId` / `requestParam` 等字段，后跟完整堆栈
+
+4. **普通 ERROR + Java 堆栈**（多行）
+   `... ERROR hy.framework - <异常摘要>` 后跟 `Caused by:` 链与 `at ...` 堆栈帧
+
+5. **已丢弃的框架噪音**（解析期跳过，不再建索引）
+   - 应用参数未配置警告（高频）：`没有配置指定的应用参数：showServerName，将使用默认的配置`
+   - 远程服务调用（DEBUG）：`调用远程服务:,服务应用:gbc-cssc-appealprocess-service,服务耗时:12698ms`
 
 ---
 
@@ -321,6 +332,13 @@ class NewLogPanel(BasePanel):
   - [x] HTML 报告导出（内嵌图表）
   - [x] 单文件报告独立压缩包
   - [x] 导出全部：两层压缩包（外层含每文件独立压缩包）
+- [x] **Phase 3.5: 错误块解析 + 解析性能优化**
+  - [x] 错误块模型：两时间戳间为一段错误（块缓冲 + `flush`，避免重复建行）
+  - [x] 解析期提取 异常类型 / `Caused by:` 链 / 根因 / 触发 SQL 列（统计不扫堆栈）
+  - [x] 框架噪音丢弃：参数警告 / 远程调用 不再建索引（约 85 万行）
+  - [x] 错误明细按根因去重；移除配置警告 Tab；服务调用 Tab 因噪音丢弃恒空
+  - [x] 大文件切块并行 + 延迟建索引 + 快速时间戳解析
+  - [x] 窗口展示量上限（原始日志默认 ERROR-only，其余窗口最多 100 条）
 - [ ] **Phase 4: 完善**
   - [ ] Excel 导出（多 sheet）
   - [ ] 索引缓存（同一文件二次打开秒加载）
