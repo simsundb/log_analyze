@@ -15,6 +15,7 @@ from ....analysis.hycommon import HyCommonAnalyzers
 from ...common.chart_widget import ChartWidget
 from ...common.detail_table_view import DetailTableView, section_label
 from ...common.filter_bar import FilterBar
+from ...common.sql_slow_detail_dialog import SqlSlowDetailDialog
 from ...common.stats_cards import StatsCards
 
 
@@ -52,6 +53,8 @@ class SqlPerfTab(QWidget):
             ("max_rows_params", "最大行数参数", 160),
             ("sql", "SQL 语句", 440),
         ])
+        # 双击慢 SQL 行 → 专属明细对话框（含「带参数 SQL」Tab）
+        self._slow_table.detail_factory = _open_slow_detail
 
         self._detail_table = DetailTableView([
             ("ts", "时间", 140),
@@ -69,7 +72,7 @@ class SqlPerfTab(QWidget):
         hist_box.addWidget(self._hist)
 
         slow_box = QVBoxLayout()
-        slow_box.addWidget(section_label("🐢 慢 SQL 排行（Top 20）"))
+        slow_box.addWidget(section_label("🐢 慢 SQL 排行（Top 20 · 双击查看明细/带参数 SQL）"))
         slow_box.addWidget(self._slow_table)
 
         upper = QHBoxLayout()
@@ -110,6 +113,7 @@ class SqlPerfTab(QWidget):
             slow = [r for r in slow if r["max_latency"] >= min_ms]
         for r in slow:
             r["param_count"] = _param_count(r.get("max_rows_params", ""))
+        self._slow_table._current_rows = slow[:20]
         self._slow_table.set_data(slow[:20])
 
         details = self.analyzers.sql.details(limit=500)
@@ -122,6 +126,11 @@ class SqlPerfTab(QWidget):
         for d in dedup.values():
             d["param_count"] = _param_count(d.get("params", ""))
         self._detail_table.set_data(list(dedup.values()))
+
+
+def _open_slow_detail(table, row: int, row_data: dict) -> None:
+    """双击慢 SQL 排行行 → 弹出含「带参数 SQL」Tab 的明细对话框。"""
+    SqlSlowDetailDialog(table, row_data).exec()
 
 
 def _param_count(params: str) -> int:

@@ -63,6 +63,10 @@ class DetailTableView(QTableView):
         "max_latency", "threshold", "n", "count", "stack_lines",
     )
 
+    #: 自定义双击明细对话框工厂；callable(table, row_index, row_dict)。
+    #: 不设置时使用默认的通用明细对话框。
+    detail_factory = None
+
     #: 全局最大展示行数（任何窗口最多 100 条）
     _MAX_ROWS = 100
 
@@ -198,6 +202,12 @@ class DetailTableView(QTableView):
         for c, (key, title, _w) in enumerate(self._columns):
             item = self._model.item(row, c)
             data[title] = item.text() if item else ""
+        # 若设了自定义明细对话框工厂，交给它处理（可拿到当前行原始数据）
+        rows = getattr(self, "_current_rows", None)
+        if self.detail_factory is not None:
+            row_data = rows[row] if rows and row < len(rows) else data
+            self.detail_factory(self, row, row_data)
+            return
         _DetailDialog(self, data).exec()
 
 
@@ -217,6 +227,11 @@ class _DetailDialog(QDialog):
     def __init__(self, parent, data: dict[str, str]):
         super().__init__(parent)
         self.setWindowTitle("明细详情")
+        # 防横向拉伸：长文本由内部文本框滚动，窗口宽度钳制到屏幕可用区域
+        screen = self.screen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.setMaximumSize(avail.width(), avail.height())
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)

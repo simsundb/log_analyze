@@ -13,9 +13,14 @@ from datetime import datetime
 from typing import Any, Optional
 
 from ..storage.query_engine import QueryEngine
+from ..analysis.hycommon.sql_perf import sql_with_params
 
-#: 明细表格最大行数（报告保持可读）
+#: 明细表格每类最大行数（数据量正常时）
 _MAX_ROWS = 50
+#: 数据量特别大时，每类只保留 Top 10，报告保持紧凑
+_MAX_ROWS_HUGE = 10
+#: 判定「数据特别多」的总记录数阈值
+_HUGE_ENTRIES = 200_000
 
 
 def _fmt_num(v) -> str:
@@ -126,7 +131,13 @@ _CSS = """
     td.w-col-param, td.w-col-url, td.w-col-func, td.w-col-sql {{
         font-size: 11.5px; }}
     .param-text {{ font-family: Menlo, Consolas, monospace; font-size: 11px;
-                   word-break: break-all; }}
+                   word-break: break-all;
+                   display: block; max-height: 130px; overflow: auto;
+                   white-space: pre-wrap; }}
+    .param-filled {{ font-family: Menlo, Consolas, monospace; font-size: 10.5px;
+                     word-break: break-all; display: block;
+                     max-height: 180px; overflow: auto;
+                     white-space: pre-wrap; margin: 4px 0 2px 0; }}
     .note {{ color: #999; font-size: 12px; margin: 4px 0; }}
     .chart {{ margin: 8px 0; }}
     .chart img {{ max-width: 100%; border: 1px solid #e0e3e8; border-radius: 4px; }}
@@ -161,6 +172,13 @@ class HtmlExporter:
     def __init__(self, engine: QueryEngine, file_id: int):
         self._engine = engine
         self._file_id = file_id
+        # 数据量特别大时每类只保留 Top 10，正常数据保留 Top 50
+        f = next((f for f in self._engine.files() if f["id"] == file_id), None)
+        self.max_rows = (
+            _MAX_ROWS_HUGE
+            if f is not None and (f.get("entries") or 0) >= _HUGE_ENTRIES
+            else _MAX_ROWS
+        )
 
     # ------------------------------------------------------------------
 
@@ -320,7 +338,7 @@ class HyCommonHtmlExporter(HtmlExporter):
         hist = self._an.sql.latency_histogram()
         hist_html = self._chart(hist) if hist else ""
 
-        slow = self._an.sql.slow_sql(limit=_MAX_ROWS)
+        slow = self._an.sql.slow_sql(limit=self.max_rows)
         # 前 10 条慢 SQL 展示完整 SQL 内容，其余截断
         top10 = slow[:10]
         rest = slow[10:]
@@ -334,7 +352,7 @@ class HyCommonHtmlExporter(HtmlExporter):
             table += _html_table(["最大耗时", "调用次数", "SQL 语句"],
                                  rest_rows)
 
-        details = self._an.sql.details(limit=_MAX_ROWS)
+        details = self._an.sql.details(limit=self.max_rows)
         # 去重：按 SQL + 参数 合并
         dedup: dict[tuple, dict] = {}
         for d in details:
@@ -385,15 +403,29 @@ class HyCommonHtmlExporter(HtmlExporter):
                 )
             else:
                 sql_cell = f'<div class="sqlfull"><pre class="sqlpre">{_esc(sql_disp)}</pre></div>'
-            params = f'<span class="param-text">{_esc(r.get("max_rows_params", "") or "")}</span>'
+            # 参数回填后的完整 SQL（与界面「带参数 SQL」Tab 一致）：
+            # 优先 sample（原始字面量保留），缺失时退化为归一化 sql。
+            raw = (r.get("sample") or "").strip()
+            src = raw if raw.count("?") else sql_full
+            params = r.get("max_rows_params", "") or ""
+            filled = sql_with_params(src, params)
+            filled_cell = (
+                f'<div class="sqlfull"><div class="sqlhead">带参数 SQL</div>'
+                f'<pre class="param-filled">{_esc(filled)}</pre></div>'
+            ) if filled != src else ""
+            # 参数串单独成块，等宽字体 + 限高滚动，避免超长参数把行撑爆
+            params_html = (
+                f'<span class="param-text">{_esc(params)}</span>'
+                if params else '<span class="empty">-</span>'
+            )
             body += (
                 f"<tr><td>{_fmt_ms(r['max_latency'])}</td>"
                 f"<td>{_fmt_ms(r['avg_latency'])}</td>"
                 f"<td>{_fmt_num(r['calls'])}</td>"
                 f"<td>{_fmt_num(r['max_rows'])}</td>"
                 f"<td>{_fmt_num(r['avg_rows'])}</td>"
-                f"<td>{params}</td>"
-                f"<td>{sql_cell}</td></tr>"
+                f"<td>{params_html}</td>"
+                f"<td>{sql_cell}{filled_cell}</td></tr>"
             )
         return f"<table>{colgroup}<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
@@ -406,7 +438,7 @@ class HyCommonHtmlExporter(HtmlExporter):
             _card("最大耗时", _fmt_ms(s["max_latency"])),
         ])
 
-        urls = self._an.service.by_calls(limit=_MAX_ROWS)
+        urls = self._an.service.by_calls(limit=self.max_rows)
         url_rows = [
             [_fmt_num(r["calls"]), _fmt_ms(r["avg_latency"]),
              _fmt_ms(r["max_latency"]), r["url"]]
@@ -447,7 +479,7 @@ class HyCommonHtmlExporter(HtmlExporter):
             [(r["type"], r["count"]) for r in by_type]
         ) if by_type else ""
 
-        groups = self._an.error.groups(limit=20)
+        groups = self._an.error.groups(limit=min(20, self.max_rows))
         grp_rows = [[_fmt_num(r["stack_lines"]), r["ts"],
                      r["message"][:120]] for r in groups]
         grp_table = _html_table(
@@ -470,7 +502,7 @@ class HyCommonHtmlExporter(HtmlExporter):
             _card("最大行数", _fmt_num(s["max_rows"])),
             _card("累计行数", _fmt_num(s["total_rows"])),
         ])
-        rows = self._an.large.details(limit=_MAX_ROWS)
+        rows = self._an.large.details(limit=self.max_rows)
         tbl_rows = [[r["ts"], r["message"][:200]] for r in rows]
         table = _html_table(
             ["时间", "警告消息"],
@@ -537,7 +569,7 @@ class HyFrameworkHtmlExporter(HtmlExporter):
             _card("最大耗时", _fmt_ms(s["max_latency"])),
         ])
 
-        by_app = self._an.service.by_app(limit=_MAX_ROWS)
+        by_app = self._an.service.by_app(limit=self.max_rows)
         app_rows = [
             [_fmt_num(r["calls"]), _fmt_ms(r["avg_latency"]),
              _fmt_ms(r["max_latency"]), r["app"]]
@@ -553,7 +585,7 @@ class HyFrameworkHtmlExporter(HtmlExporter):
             [(r["app"], r["calls"]) for r in by_app]
         ) if by_app else ""
 
-        slow = self._an.service.slow_calls(min_ms=1000, limit=_MAX_ROWS)
+        slow = self._an.service.slow_calls(min_ms=1000, limit=self.max_rows)
         slow_rows = [[r["ts"], _fmt_ms(r["call_latency"]), r["service_app"]]
                      for r in slow]
         slow_table = _html_table(
@@ -581,7 +613,7 @@ class HyFrameworkHtmlExporter(HtmlExporter):
         chart_html = self._chart(s["by_kind"]) if s["by_kind"] else ""
 
         # 根因聚合（重点）
-        roots = self._an.error.by_root_cause(limit=20)
+        roots = self._an.error.by_root_cause(limit=min(20, self.max_rows))
         root_rows = [[_fmt_num(r["count"]), r["root"], r.get("sql", "")] for r in roots]
         root_table = _html_table(
             ["次数", "根因", "触发SQL"],
@@ -589,7 +621,7 @@ class HyFrameworkHtmlExporter(HtmlExporter):
             col_classes=["w-col-num", "w-col-sql", "w-col-sql"],
         )
 
-        urls = self._an.error.by_url(limit=20)
+        urls = self._an.error.by_url(limit=min(20, self.max_rows))
         url_rows = [[_fmt_num(r["n"]), r["url"]] for r in urls]
         url_table = _html_table(
             ["次数", "URL"],
@@ -597,7 +629,7 @@ class HyFrameworkHtmlExporter(HtmlExporter):
             col_classes=["w-col-num", "w-col-url"],
         )
 
-        details = self._an.error.details(limit=_MAX_ROWS)
+        details = self._an.error.details(limit=self.max_rows)
         det_rows = []
         for r in details:
             url = r.get("req_url") or r.get("res_url") or r.get("json_service_url") or ""
@@ -624,7 +656,7 @@ class HyFrameworkHtmlExporter(HtmlExporter):
             _card("涉及参数", _fmt_num(s["distinct_params"])),
         ])
 
-        by_param = self._an.param.by_param(limit=_MAX_ROWS)
+        by_param = self._an.param.by_param(limit=self.max_rows)
         param_rows = [[_fmt_num(r["n"]), r["param"]] for r in by_param]
         param_table = _html_table(
             ["次数", "参数名"],

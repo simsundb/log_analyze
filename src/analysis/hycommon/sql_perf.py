@@ -23,6 +23,56 @@ def normalize_sql(sql: str) -> str:
     return s
 
 
+# ---------------------------------------------------------------------------
+# SQL 参数回填：把 SQL 里的 ? 占位符替换成具体参数，生成「带参数 SQL」供人工查看。
+# 日志里参数以空格分隔保存，但日期时间值（如 2026-08-06 00:00:00.0）本身含空格，
+# 直接按空格切分会错位，需先把日期时间识别为单个参数。
+_DATETIME = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?")
+_NUMERIC = re.compile(r"^-?\d+(?:\.\d+)?$")
+_SENTINEL = "\x00"
+
+
+def split_params(params: str) -> list[str]:
+    """把空格分隔的参数列表切成单个参数；日期时间（含内部空格）作为一个整体。
+
+    如 ``"0306% 2026-08-06 00:00:00.0 1"`` → ``["0306%", "2026-08-06 00:00:00.0", "1"]``。
+    """
+    if not params:
+        return []
+    # 先把日期时间内部空格换成哨兵字符，再按空格切分，最后还原
+    s = _DATETIME.sub(lambda m: m.group(0).replace(" ", _SENTINEL), params)
+    return [t.replace(_SENTINEL, " ") for t in s.split()]
+
+
+def _quote_param(p: str) -> str:
+    """数字原样返回，其余包单引号（转义内部单引号），便于阅读还原后的 SQL。"""
+    if _NUMERIC.match(p):
+        return p
+    return "'" + p.replace("'", "''") + "'"
+
+
+def sql_with_params(sql: str, params: str) -> str:
+    """把 SQL 中的 ? 占位符逐个替换为具体参数，返回带参数 SQL。
+
+    尽力而为：参数个数与占位符不一致时（日志参数被截断、或参数里仍含未识别
+    的空格），在较短一侧停止，剩余 ? 保持原样；界面可同时展示原始参数串核对。
+    """
+    tokens = split_params(params)
+    if not tokens:
+        return sql
+    it = iter(tokens)
+    parts = sql.split("?")
+    out = parts[0]
+    for part in parts[1:]:
+        try:
+            p = next(it)
+        except StopIteration:
+            out += "?" + part
+        else:
+            out += _quote_param(p) + part
+    return out
+
+
 def _join_where(f: Filters) -> tuple[str, list[Any]]:
     """公共 WHERE：JOIN entries 后叠加用户筛选（文件/级别/时间/关键词）。"""
     clauses: list[str] = []
