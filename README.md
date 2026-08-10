@@ -77,6 +77,18 @@ pyinstaller --clean --noconfirm log_analyze.spec
 
 > **PySide6 6.11 已知问题**：打包后可能因 `shibokensupport` 签名检查在冻结环境崩溃（`inspect.getsource` 失败）。已在 `log_analyze.spec` 通过 runtime hook（`rthook_fix_pyside6_signature.py`）修复，无需手动处理。
 
+### 构建输出中可忽略的警告
+
+PyInstaller 构建过程中出现以下信息**均属正常，无需处理，不影响打包产物**：
+
+| 输出信息 | 原因 | 是否需要处理 |
+|---------|------|-------------|
+| `Failed to collect submodules for 'PySide6.scripts.deploy_lib' ... ModuleNotFoundError: No module named 'project_lib'` | PySide6 自带的**部署脚本**子模块，运行时用不到；本机缺 `project_lib` 是其工具链自身依赖 | 忽略 |
+| `Failed to collect submodules for 'matplotlib.tests' ... baseline image directory does not exist` | matplotlib 的**测试模块**需源码包测试数据，pip wheel 不带；应用不会用到测试数据 | 忽略 |
+| `Module search paths (PYTHONPATH): [...]` | 只是 PyInstaller 打印的**调试信息**，列出 Python 搜索路径（含项目根目录），不是错误 | 忽略 |
+
+**真正的检查点应在构建结束后**：运行 `dist\LogAnalyzer\LogAnalyzer.exe`（或 macOS 的 `.app`），确认界面能正常打开、无崩溃。若运行时才出现 `shibokensupport` / 签名相关报错，再回到 `log_analyze.spec` 排查。
+
 ### 分发注意事项
 
 **macOS：**
