@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from ..storage.query_engine import QueryEngine
-from ..analysis.hycommon.sql_perf import sql_with_params
+from ..analysis.hycommon.sql_perf import sql_with_params, split_params
 
 #: 明细表格每类最大行数（数据量正常时）
 _MAX_ROWS = 50
@@ -100,63 +100,80 @@ def _card(title: str, value: str) -> str:
 
 
 _CSS = """
-    body {{ font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-           margin: 0; padding: 24px; background: #f4f5f7; color: #222; }}
-    .wrap {{ max-width: 1100px; margin: 0 auto; }}
-    h1 {{ font-size: 22px; border-bottom: 2px solid #4c72b0; padding-bottom: 8px; }}
-    h2 {{ font-size: 17px; color: #2b3a55; margin-top: 28px;
-          border-left: 4px solid #4c72b0; padding-left: 8px; }}
-    h3 {{ font-size: 14px; color: #3a4a66; margin-top: 18px; }}
-    .meta {{ color: #666; font-size: 13px; margin-bottom: 8px; }}
-    .cards {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }}
-    .card {{ background: #fff; border: 1px solid #e0e3e8; border-radius: 6px;
-             padding: 10px 16px; min-width: 120px; }}
-    .card-title {{ color: #6b7078; font-size: 12px; }}
-    .card-value {{ font-size: 18px; font-weight: 600; color: #1c232c; margin-top: 4px; }}
-    table {{ width: 100%; border-collapse: collapse; background: #fff;
-             font-size: 12.5px; margin-top: 6px; }}
-    colgroup col {{ width: auto; }}
-    th {{ background: #4c72b0; color: #fff; padding: 6px 8px; text-align: left;
-          position: sticky; top: 0; }}
-    td {{ padding: 5px 8px; border-bottom: 1px solid #eef0f3;
-          vertical-align: top; word-break: break-all; }}
-    tr:nth-child(even) td {{ background: #f8fafc; }}
+    body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+           margin: 0; padding: 24px; background: #eef1f5; color: #222; }
+    .wrap { max-width: 1200px; margin: 0 auto; }
+    h1 { font-size: 22px; border-bottom: 2px solid #4c72b0; padding-bottom: 8px; }
+    h2 { font-size: 17px; color: #2b3a55; margin-top: 28px;
+          border-left: 4px solid #4c72b0; padding-left: 8px; }
+    h3 { font-size: 14px; color: #3a4a66; margin-top: 18px; }
+    .meta { color: #666; font-size: 13px; margin-bottom: 8px; }
+    .cards { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+    .card { background: #fff; border: 1px solid #e0e3e8; border-radius: 6px;
+             padding: 10px 16px; min-width: 120px; }
+    .card-title { color: #6b7078; font-size: 12px; }
+    .card-value { font-size: 18px; font-weight: 600; color: #1c232c; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; background: #fff;
+             font-size: 12.5px; margin-top: 6px; }
+    colgroup col { width: auto; }
+    th { background: #4c72b0; color: #fff; padding: 6px 8px; text-align: left;
+          position: sticky; top: 0; }
+    td { padding: 5px 8px; border-bottom: 1px solid #eef0f3;
+          vertical-align: top; word-break: break-all; }
+    tr:nth-child(even) td { background: #f8fafc; }
     /* 参数列：等宽字体 + 允许换行，避免挤占 SQL 列 */
-    .w-col-param {{ width: 22%; min-width: 140px; }}
-    .w-col-sql {{ width: 40%; }}
-    .w-col-url {{ width: 30%; }}
-    .w-col-func {{ width: 26%; }}
-    .w-col-time {{ width: 14%; }}
-    .w-col-num {{ width: 8%; }}
-    td.w-col-param, td.w-col-url, td.w-col-func, td.w-col-sql {{
-        font-size: 11.5px; }}
-    .param-text {{ font-family: Menlo, Consolas, monospace; font-size: 11px;
+    .w-col-param { width: 22%; min-width: 140px; }
+    .w-col-sql { width: 40%; }
+    .w-col-url { width: 30%; }
+    .w-col-func { width: 26%; }
+    .w-col-time { width: 14%; }
+    .w-col-num { width: 8%; }
+    td.w-col-param, td.w-col-url, td.w-col-func, td.w-col-sql {
+        font-size: 11.5px; }
+    .param-text { font-family: Menlo, Consolas, monospace; font-size: 11px;
                    word-break: break-all;
                    display: block; max-height: 130px; overflow: auto;
-                   white-space: pre-wrap; }}
-    .param-filled {{ font-family: Menlo, Consolas, monospace; font-size: 10.5px;
+                   white-space: pre-wrap; }
+    .param-filled { font-family: Menlo, Consolas, monospace; font-size: 10.5px;
                      word-break: break-all; display: block;
                      max-height: 180px; overflow: auto;
-                     white-space: pre-wrap; margin: 4px 0 2px 0; }}
-    .note {{ color: #999; font-size: 12px; margin: 4px 0; }}
-    .chart {{ margin: 8px 0; }}
-    .chart img {{ max-width: 100%; border: 1px solid #e0e3e8; border-radius: 4px; }}
-    .empty {{ color: #999; font-size: 13px; padding: 8px; }}
-    .sqlfull {{ max-width: 640px; }}
-    .sqlhead {{ color: #4c72b0; font-size: 11px; font-weight: 600;
-                margin-bottom: 2px; }}
-    .sqlpre {{ background: #f6f8fa; border: 1px solid #e0e3e8; border-radius: 4px;
+                     white-space: pre-wrap; margin: 4px 0 2px 0; }
+    .note { color: #999; font-size: 12px; margin: 4px 0; }
+    .chart { margin: 8px 0; }
+    .chart img { max-width: 100%; border: 1px solid #e0e3e8; border-radius: 4px; }
+    .empty { color: #999; font-size: 13px; padding: 8px; }
+    .sqlfull { max-width: 640px; }
+    .sqlhead { color: #4c72b0; font-size: 11px; font-weight: 600;
+                margin-bottom: 2px; }
+    .sqlpre { background: #f6f8fa; border: 1px solid #e0e3e8; border-radius: 4px;
                padding: 8px; font-family: Menlo, Consolas, monospace;
                font-size: 10.5px; white-space: pre-wrap; word-break: break-all;
-               max-height: 220px; overflow: auto; margin: 0; }}
-    .titlebar {{ display: flex; justify-content: space-between; align-items: baseline;
-                 border-bottom: 2px solid #4c72b0; padding-bottom: 8px; }}
-    .titlebar h1 {{ border: none; padding: 0; margin: 0; }}
-    .titlebar .author {{ color: #6b7078; font-size: 13px; }}
-    .stack {{ background: #f6f8fa; border: 1px solid #e0e3e8; border-radius: 4px;
+               max-height: 220px; overflow: auto; margin: 0; }
+    .titlebar { display: flex; justify-content: space-between; align-items: baseline;
+                 border-bottom: 2px solid #4c72b0; padding-bottom: 8px; }
+    .titlebar h1 { border: none; padding: 0; margin: 0; }
+    .titlebar .author { color: #6b7078; font-size: 13px; }
+    .stack { background: #f6f8fa; border: 1px solid #e0e3e8; border-radius: 4px;
               padding: 8px; font-family: Menlo, Consolas, monospace;
               font-size: 10.5px; white-space: pre-wrap; word-break: break-all;
-              max-height: 300px; overflow: auto; }}
+              max-height: 300px; overflow: auto; }
+    /* AWR 风格：每条慢 SQL 一个卡片块，头部指标 + 正文可滚动 */
+    .sql-block { background: #fff; border: 1px solid #e0e3e8;
+                  border-left: 4px solid #4c72b0; border-radius: 6px;
+                  margin: 10px 0; padding: 10px 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    .sql-block .sql-block-head { display: flex; flex-wrap: wrap; gap: 14px;
+                  align-items: center; font-size: 12.5px; color: #3a4a66; }
+    .sql-block .sql-rank { font-size: 15px; font-weight: 700; color: #4c72b0;
+                  background: #eef3fb; border-radius: 4px; padding: 2px 8px; }
+    .sql-block .stat { white-space: nowrap; }
+    .sql-block .stat b { color: #1c232c; font-weight: 600; }
+    .sql-block .stat .lbl { color: #8a93a0; font-size: 11px; margin-right: 3px; }
+    .sql-block .sql-labels { display: flex; gap: 10px; margin: 8px 0 2px 0;
+                  font-size: 11.5px; color: #6b7078; }
+    .sql-block .sql-labels .lbl { font-weight: 600; color: #4c72b0; }
+    .sql-block pre { margin: 0; }
+    .sql-block .sqlpre { max-height: 260px; }
+    .sql-block .param-filled { max-height: 200px; }
 """
 
 
@@ -382,52 +399,73 @@ class HyCommonHtmlExporter(HtmlExporter):
         )
 
     def _slow_sql_table(self, rows: list[dict], full: bool = True) -> str:
-        """慢 SQL 表格。前 10 条用可展开的完整 SQL 块，其余截断。"""
-        head = ("<th>最大耗时</th><th>平均耗时</th><th>调用次数</th>"
-                "<th>最大行数</th><th>平均行数</th>"
-                "<th>最大行数参数</th><th>SQL 语句</th>")
-        colgroup = ("<colgroup>"
-                    "<col class='w-col-num'><col class='w-col-num'>"
-                    "<col class='w-col-num'><col class='w-col-num'>"
-                    "<col class='w-col-num'><col class='w-col-param'>"
-                    "<col class='w-col-sql'></colgroup>")
-        body = ""
+        """慢 SQL 排行：每条慢 SQL 一个 AWR 风格卡片块。
+
+        卡片头部是紧凑指标（最大/平均耗时、调用次数、最大/平均行数），
+        正文按「SQL 语句」→「带参数 SQL」→「最大行数参数」三段堆叠，
+        每段都是限高滚动块——SQL 或参数再长也不会把页面横向/纵向拉爆。
+        """
+        blocks = []
         for i, r in enumerate(rows, 1):
             sql_full = r.get("sql", "")
             sql_disp = sql_full if full else sql_full[:160]
-            if full and len(sql_full) > 160:
-                sql_cell = (
-                    f'<div class="sqlfull"><div class="sqlhead">#{i} '
-                    f'(完整 {len(sql_full)} 字符，可复制)</div>'
-                    f'<pre class="sqlpre">{_esc(sql_full)}</pre></div>'
-                )
-            else:
-                sql_cell = f'<div class="sqlfull"><pre class="sqlpre">{_esc(sql_disp)}</pre></div>'
+
+            head = (
+                f'<span class="sql-rank">#{i}</span>'
+                f'<span class="stat"><span class="lbl">最大耗时</span>'
+                f'<b>{_fmt_ms(r["max_latency"])}</b></span>'
+                f'<span class="stat"><span class="lbl">平均耗时</span>'
+                f'<b>{_fmt_ms(r["avg_latency"])}</b></span>'
+                f'<span class="stat"><span class="lbl">调用次数</span>'
+                f'<b>{_fmt_num(r["calls"])}</b></span>'
+                f'<span class="stat"><span class="lbl">最大行数</span>'
+                f'<b>{_fmt_num(r["max_rows"])}</b></span>'
+                f'<span class="stat"><span class="lbl">平均行数</span>'
+                f'<b>{_fmt_num(r["avg_rows"])}</b></span>'
+            )
+
+            sql_lbl = (
+                f"SQL 语句（完整 {len(sql_full)} 字符，可复制）"
+                if full and len(sql_full) > 160
+                else "SQL 语句"
+            )
+            sql_block = (
+                f'<pre class="sqlpre">{_esc(sql_disp)}</pre>'
+                if not full
+                else f'<pre class="sqlpre">{_esc(sql_full)}</pre>'
+            )
+
             # 参数回填后的完整 SQL（与界面「带参数 SQL」Tab 一致）：
             # 优先 sample（原始字面量保留），缺失时退化为归一化 sql。
             raw = (r.get("sample") or "").strip()
             src = raw if raw.count("?") else sql_full
             params = r.get("max_rows_params", "") or ""
             filled = sql_with_params(src, params)
-            filled_cell = (
-                f'<div class="sqlfull"><div class="sqlhead">带参数 SQL</div>'
-                f'<pre class="param-filled">{_esc(filled)}</pre></div>'
-            ) if filled != src else ""
-            # 参数串单独成块，等宽字体 + 限高滚动，避免超长参数把行撑爆
-            params_html = (
-                f'<span class="param-text">{_esc(params)}</span>'
-                if params else '<span class="empty">-</span>'
+
+            filled_block = ""
+            if full and filled != src:
+                filled_block = (
+                    f'<div class="sql-labels"><span class="lbl">带参数 SQL</span></div>'
+                    f'<pre class="param-filled">{_esc(filled)}</pre>'
+                )
+
+            params_block = ""
+            if full and params:
+                n = len(split_params(params))
+                params_block = (
+                    f'<div class="sql-labels"><span class="lbl">最大行数参数</span>'
+                    f'（{n} 个）</div>'
+                    f'<pre class="param-text">{_esc(params)}</pre>'
+                )
+
+            blocks.append(
+                f'<div class="sql-block">'
+                f'<div class="sql-block-head">{head}</div>'
+                f'<div class="sql-labels"><span class="lbl">{sql_lbl}</span></div>'
+                f'{sql_block}{filled_block}{params_block}'
+                f'</div>'
             )
-            body += (
-                f"<tr><td>{_fmt_ms(r['max_latency'])}</td>"
-                f"<td>{_fmt_ms(r['avg_latency'])}</td>"
-                f"<td>{_fmt_num(r['calls'])}</td>"
-                f"<td>{_fmt_num(r['max_rows'])}</td>"
-                f"<td>{_fmt_num(r['avg_rows'])}</td>"
-                f"<td>{params_html}</td>"
-                f"<td>{sql_cell}{filled_cell}</td></tr>"
-            )
-        return f"<table>{colgroup}<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+        return "".join(blocks)
 
     def _service_section(self) -> str:
         s = self._an.service.summary()
