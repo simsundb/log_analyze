@@ -1,0 +1,72 @@
+{
+  "nodes": [
+    {
+      "id": "assets_app_icon_app_icon",
+      "label": "Application Icon (app_icon.png) - blue gradient square with white LOG glyph",
+      "file_type": "image",
+      "source_file": "/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/assets/app_icon.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "assets_app_icon_log_glyph",
+      "label": "LOG text glyph (white branding mark)",
+      "file_type": "concept",
+      "source_file": "/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/assets/app_icon.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "assets_app_icon_log_analyzer_app",
+      "label": "Log Analyzer Application (日志分析工具)",
+      "file_type": "concept",
+      "source_file": "/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/assets/app_icon.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    }
+  ],
+  "edges": [
+    {
+      "source": "assets_app_icon_app_icon",
+      "target": "assets_app_icon_log_glyph",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/assets/app_icon.png",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "assets_app_icon_app_icon",
+      "target": "assets_app_icon_log_analyzer_app",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/assets/app_icon.png",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "assets_app_icon_log_glyph",
+      "target": "assets_app_icon_log_analyzer_app",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "source_file": "/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/assets/app_icon.png",
+      "source_location": null,
+      "weight": 1.0
+    }
+  ],
+  "hyperedges": [],
+  "input_tokens": 32022,
+  "output_tokens": 0
+}

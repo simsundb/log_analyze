@@ -1,0 +1,5 @@
+/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/CLAUDE.md
+/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/README.md
+/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/requirements.txt
+/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/需求清单.md
+/Users/sunzh.mac/Downloads/12.aliyunp_sync/02.ai_project/log_analyze/assets/app_icon.png
