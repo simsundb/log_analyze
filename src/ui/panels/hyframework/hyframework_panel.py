@@ -12,7 +12,6 @@ from ..base_panel import BasePanel
 from ..panel_registry import register_panel
 from .framework_error_tab import FrameworkErrorTab
 from .framework_overview_tab import FrameworkOverviewTab
-from .service_call_tab import ServiceCallTab
 
 
 @register_panel("HyFramework")
@@ -21,7 +20,6 @@ class HyFrameworkPanel(BasePanel):
 
     dimension_tabs = {
         "overview": ["分析概览"],
-        "service": ["服务调用"],
         "error": ["错误分析"],
     }
 
@@ -33,7 +31,6 @@ class HyFrameworkPanel(BasePanel):
         self._raw_tab = RawLogTab(self.engine)
         self._tabs.addTab(self._raw_tab, "原始日志")
         self._tabs.addTab(FrameworkOverviewTab(self._analyzers), "分析概览")
-        self._tabs.addTab(ServiceCallTab(self._analyzers), "服务调用")
         self._tabs.addTab(FrameworkErrorTab(self._analyzers), "错误分析")
 
         lay = QVBoxLayout(self)

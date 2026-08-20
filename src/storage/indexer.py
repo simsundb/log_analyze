@@ -19,6 +19,7 @@ Design notes:
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import sqlite3
@@ -27,6 +28,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+from ..models.framework_block import FrameworkErrorBlock
 from ..models.log_entry import LogEntry
 from ..parsers.base_parser import BaseParser
 
@@ -70,6 +72,55 @@ CREATE INDEX IF NOT EXISTS idx_entries_kind ON entries(kind);
 CREATE INDEX IF NOT EXISTS idx_entries_error ON entries(error_id);
 """
 
+#: 浓缩错误块表(仅 HyFramework block_mode 使用):一块一条记录 + 公司帧逐行拆表。
+_BLOCK_SCHEMA = """
+CREATE TABLE IF NOT EXISTS framework_error_blocks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id INTEGER NOT NULL,
+    line_no INTEGER NOT NULL,
+    ts TEXT,
+    ts_epoch INTEGER,
+    thread TEXT,
+    kind TEXT,
+    service TEXT,
+    deployment TEXT,
+    url_norm TEXT,
+    url_raw TEXT,
+    error_head TEXT,
+    exc_chain TEXT,
+    root_cause_raw TEXT,
+    root_cause_kind TEXT,
+    trigger_sql_norm TEXT,
+    trigger_sql_raw TEXT,
+    entry_point TEXT,
+    db_err_type TEXT,
+    db_table TEXT,
+    caused_by TEXT,
+    frame_count INTEGER,
+    top_frame_count INTEGER
+);
+CREATE TABLE IF NOT EXISTS framework_error_frames (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    block_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    cls TEXT,
+    method TEXT,
+    file TEXT,
+    line INTEGER
+);
+"""
+
+_BLOCK_INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_feb_file ON framework_error_blocks(file_id, ts_epoch);
+CREATE INDEX IF NOT EXISTS idx_feb_ts ON framework_error_blocks(ts_epoch);
+CREATE INDEX IF NOT EXISTS idx_feb_kind ON framework_error_blocks(exc_chain, root_cause_kind);
+CREATE INDEX IF NOT EXISTS idx_feb_url ON framework_error_blocks(url_norm);
+CREATE INDEX IF NOT EXISTS idx_feb_sql ON framework_error_blocks(trigger_sql_norm);
+CREATE INDEX IF NOT EXISTS idx_feb_db ON framework_error_blocks(db_err_type);
+CREATE INDEX IF NOT EXISTS idx_fef_block ON framework_error_frames(block_id);
+CREATE INDEX IF NOT EXISTS idx_fef_file ON framework_error_frames(file);
+"""
+
 
 @dataclass
 class IndexResult:
@@ -110,6 +161,13 @@ def _sample_is_utf8(data: bytes) -> bool:
         return True
     except UnicodeDecodeError:
         return False
+
+
+def _deployment_of(path: str) -> str:
+    """部署名 = 日志文件名第一个 ``_`` 之前的部分(用户约定: 部署名_原始日志名)。"""
+    base = os.path.basename(path or "")
+    head = base.split("_", 1)[0]
+    return head or base.rsplit(".", 1)[0]
 
 
 def _plan_chunks(path: str, max_workers: int) -> list[tuple[str, int, int, int]]:
@@ -163,6 +221,8 @@ class Indexer:
         self._last_error: str | None = None
         self._extend_table = getattr(parser_cls, "extend_table", "")
         self._extend_cols = list(getattr(parser_cls, "extend_columns", ()))
+        #: 浓缩错误块模式(仅 HyFramework):错误块写入 framework_error_* 表
+        self._block_mode = bool(getattr(parser_cls, "block_mode", False))
 
     def cancel(self) -> None:
         self._cancel = True
@@ -222,10 +282,15 @@ class Indexer:
         # 轻量切块计划（小文件不读内容直接单块，仅大文件扫描一次数行），
         # 再按 chunk 任务数切成多个小批次，一批解析完就合并入库、清理临时库，
         # 再做下一批——文件再多也不会一次性撑满磁盘/内存。
+        # 浓缩块模式(block_mode)整文件解析,不切块——错误块跨越 chunk 边界
+        # 会断帧,而实际日志(≤几百 MB)整文件解析并行度已足够。
         encodings = {p: _detect_encoding(p) for p in file_paths}
         plan: list[tuple[str, int, int, int]] = []
-        for p in file_paths:
-            plan.extend(_plan_chunks(p, max_workers))
+        if self._block_mode:
+            plan = [(p, 0, os.path.getsize(p), 1) for p in file_paths]
+        else:
+            for p in file_paths:
+                plan.extend(_plan_chunks(p, max_workers))
         if not plan:
             return IndexResult()
         batches = [
@@ -248,6 +313,8 @@ class Indexer:
             conn.execute("PRAGMA cache_size=-65536")
             conn.executescript(_SCHEMA)
             self._ensure_extend_table(conn)
+            if self._block_mode:
+                conn.executescript(_BLOCK_SCHEMA)
             conn.commit()
 
             # ProcessPool gives real parallelism for the GIL-bound parsing
@@ -332,6 +399,8 @@ class Indexer:
             # 全部批次完成：最后统一建索引 + 跨块错误回填
             if not self._cancel:
                 conn.executescript(_INDEXES)
+                if self._block_mode:
+                    conn.executescript(_BLOCK_INDEXES)
                 self._fixup_cross_chunk_errors(conn)
                 conn.commit()
         finally:
@@ -421,6 +490,36 @@ class Indexer:
                         f"WHERE se.file_id = ?",
                         (new_file_id, _old_id),
                     )
+                if self._block_mode:
+                    # 浓缩块: 复制 blocks(换 file_id), 再按 (file_id, line_no)
+                    # 主键重映射 block_id 复制 frames。
+                    conn.execute(
+                        "INSERT INTO framework_error_blocks "
+                        "(file_id, line_no, ts, ts_epoch, thread, kind, service, "
+                        " deployment, url_norm, url_raw, error_head, exc_chain, "
+                        " root_cause_raw, root_cause_kind, trigger_sql_norm, "
+                        " trigger_sql_raw, entry_point, db_err_type, db_table, "
+                        " caused_by, frame_count, top_frame_count) "
+                        "SELECT ?, line_no, ts, ts_epoch, thread, kind, service, "
+                        " deployment, url_norm, url_raw, error_head, exc_chain, "
+                        " root_cause_raw, root_cause_kind, trigger_sql_norm, "
+                        " trigger_sql_raw, entry_point, db_err_type, db_table, "
+                        " caused_by, frame_count, top_frame_count "
+                        "FROM src.framework_error_blocks WHERE file_id = ?",
+                        (new_file_id, _old_id),
+                    )
+                    conn.execute(
+                        "INSERT INTO framework_error_frames "
+                        "(block_id, seq, cls, method, file, line) "
+                        "SELECT mb.id, f.seq, f.cls, f.method, f.file, f.line "
+                        "FROM src.framework_error_frames f "
+                        "JOIN src.framework_error_blocks sb "
+                        "  ON sb.id = f.block_id AND sb.file_id = ? "
+                        "JOIN framework_error_blocks mb "
+                        "  ON mb.file_id = ? AND mb.line_no = sb.line_no "
+                        "WHERE sb.file_id = ?",
+                        (_old_id, new_file_id, _old_id),
+                    )
                 conn.commit()
             finally:
                 conn.execute("DETACH DATABASE src")
@@ -506,6 +605,7 @@ class _FileWorker:
         self._error_group_kinds = getattr(parser_cls, "error_group_kinds", ("error",))
         self._extend_table = extend_table
         self._extend_cols = extend_cols
+        self._block_mode = bool(getattr(parser_cls, "block_mode", False))
 
     def parse_to_db(
         self,
@@ -533,6 +633,8 @@ class _FileWorker:
             res = self._index_one(conn, path, encoding)
             if not temp_db:
                 conn.executescript(_INDEXES)
+                if self._block_mode:
+                    conn.executescript(_BLOCK_INDEXES)
             return res
         finally:
             conn.close()
@@ -560,6 +662,8 @@ class _FileWorker:
 
     def _schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(_SCHEMA)
+        if self._block_mode:
+            conn.executescript(_BLOCK_SCHEMA)
 
     def _ensure_extend_table(self, conn: sqlite3.Connection) -> None:
         if not self._extend_table or not self._extend_cols:
@@ -688,6 +792,12 @@ class _FileWorker:
         inserted = 0
         errors = 0
         for entry in entries:
+            # 浓缩错误块: 走 framework_error_* 表, 不再逐行入 entries
+            if isinstance(entry, FrameworkErrorBlock):
+                entry.file_path = path
+                inserted += self._insert_block(cur, file_id, entry)
+                errors += 1
+                continue
             entry.file_path = path
             if (
                 entry.kind == "stack_line"
@@ -713,6 +823,75 @@ class _FileWorker:
                 errors += 1
             inserted += 1
         return inserted, errors, 0
+
+    def _insert_block(self, cur: sqlite3.Cursor, file_id: int, blk: FrameworkErrorBlock) -> int:
+        """写入一条浓缩错误块: 错误头进 entries(供原始日志浏览), 块与公司帧
+        分别进 framework_error_blocks / framework_error_frames。返回写入行数。"""
+        ts_epoch = blk.ts_epoch
+        if ts_epoch is None and blk.timestamp is not None:
+            ts_epoch = int(blk.timestamp.timestamp() * 1000)
+
+        # 错误头行: 让「原始日志」Tab 仍能看到每条错误的头部
+        cur.execute(
+            "INSERT INTO entries (file_id, line_no, ts, ts_epoch, level, "
+            "thread, logger, kind, message, raw, error_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
+            (
+                file_id,
+                blk.line_no,
+                blk.timestamp_raw,
+                ts_epoch,
+                "ERROR",
+                blk.thread,
+                "hy.framework",
+                blk.kind,
+                blk.error_head or blk.head_raw,
+                blk.head_raw,
+            ),
+        )
+
+        cur.execute(
+            "INSERT INTO framework_error_blocks "
+            "(file_id, line_no, ts, ts_epoch, thread, kind, service, "
+            " deployment, url_norm, url_raw, error_head, exc_chain, "
+            " root_cause_raw, root_cause_kind, trigger_sql_norm, trigger_sql_raw, "
+            " entry_point, db_err_type, db_table, caused_by, frame_count, "
+            " top_frame_count) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                file_id,
+                blk.line_no,
+                blk.timestamp_raw,
+                ts_epoch,
+                blk.thread,
+                blk.kind,
+                blk.service,
+                _deployment_of(getattr(blk, "file_path", "") or ""),
+                blk.url_norm,
+                blk.url_raw,
+                blk.error_head,
+                blk.exc_chain,
+                blk.root_cause_raw,
+                blk.root_cause_kind,
+                blk.trigger_sql_norm,
+                blk.trigger_sql_raw,
+                blk.entry_point,
+                blk.db_err_type,
+                blk.db_table,
+                json.dumps(blk.caused_by, ensure_ascii=False),
+                blk.frame_count,
+                blk.top_frame_count,
+            ),
+        )
+        block_id = cur.lastrowid
+
+        for i, f in enumerate(blk.frames):
+            cur.execute(
+                "INSERT INTO framework_error_frames "
+                "(block_id, seq, cls, method, file, line) VALUES (?,?,?,?,?,?)",
+                (block_id, i, f.cls, f.method, f.file, f.line),
+            )
+        return 2 + len(blk.frames)  # 头行 + 块行 + 帧行
 
     def _insert_entry(
         self,

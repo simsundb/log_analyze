@@ -174,23 +174,48 @@ _CSS = """
     .sql-block pre { margin: 0; }
     .sql-block .sqlpre { max-height: 260px; }
     .sql-block .param-filled { max-height: 200px; }
+    /* 错误种类报告: 可折叠块 + 调用链 */
+    details.err-kind { margin: 10px 0; border: 1px solid #e0e3e8;
+                  border-left: 4px solid #c0392b; border-radius: 6px; background: #fff;
+                  box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    details.err-kind > summary { padding: 8px 12px; cursor: pointer; font-size: 13px;
+                  color: #2b3a55; list-style: none; }
+    details.err-kind > summary::-webkit-details-marker { display: none; }
+    details.err-kind > summary .cnt { display: inline-block; background: #c0392b; color: #fff;
+                  border-radius: 10px; padding: 0 8px; font-size: 12px; margin-right: 8px; }
+    details.err-kind > summary .chain-lbl { color: #6b7078; font-size: 12px; margin-left: 8px; }
+    .kind-body { padding: 0 12px 12px 12px; }
+    .err-item { border: 1px solid #eef0f3; border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
+    .err-meta { font-size: 12px; color: #6b7078; margin-bottom: 4px; }
+    .err-item .lbl { color: #8a93a0; font-size: 11px; margin-right: 6px; }
+    .chain { background: #f6f8fa; border: 1px solid #e0e3e8; border-radius: 4px; padding: 8px;
+             font-family: Menlo, Consolas, monospace; font-size: 11px; white-space: pre;
+             max-height: 260px; overflow: auto; margin: 4px 0; line-height: 1.5; }
+    .chain .root { color: #c0392b; font-weight: 700; }
+    .chain .entry { color: #2f6fdb; }
+    .chip { display: inline-block; border-radius: 10px; padding: 0 8px; font-size: 11px;
+            margin-left: 6px; }
+    .chip-db { background: #fdecea; color: #c0392b; }
 """
 
 
 class HtmlExporter:
     """Base class: renders a self-contained HTML report for one log file.
 
-    Subclasses implement :meth:`sections` returning the report body sections.
+    ``file_id`` selects one indexed file; ``None`` means the whole DB scope
+    (all analyzed files). Subclasses implement :meth:`sections`.
     """
 
     #: 报告内显示的日志类型名
     type_label: str = "日志"
 
-    def __init__(self, engine: QueryEngine, file_id: int):
+    def __init__(self, engine: QueryEngine, file_id: int | None = None):
         self._engine = engine
         self._file_id = file_id
         # 数据量特别大时每类只保留 Top 10，正常数据保留 Top 50
-        f = next((f for f in self._engine.files() if f["id"] == file_id), None)
+        f = None
+        if file_id is not None:
+            f = next((f for f in self._engine.files() if f["id"] == file_id), None)
         self.max_rows = (
             _MAX_ROWS_HUGE
             if f is not None and (f.get("entries") or 0) >= _HUGE_ENTRIES
@@ -200,8 +225,10 @@ class HtmlExporter:
     # ------------------------------------------------------------------
 
     def render(self) -> str:
-        f = next((f for f in self._engine.files() if f["id"] == self._file_id), None)
-        filename = f["path"].split("/")[-1] if f else "unknown"
+        f = None
+        if self._file_id is not None:
+            f = next((f for f in self._engine.files() if f["id"] == self._file_id), None)
+        filename = f["path"].split("/")[-1] if f else self._report_name()
         generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         sections = self.sections()
@@ -226,6 +253,15 @@ class HtmlExporter:
 </div></body></html>"""
         return html
 
+    def _report_name(self) -> str:
+        """导出范围对应的报告名(默认取首个文件的部署名前缀)。"""
+        try:
+            from .report_bundle import scope_report_name
+
+            return scope_report_name(self._engine, None)
+        except Exception:
+            return "错误分析报告"
+
     def sections(self) -> list[str]:
         """Return the HTML body sections. Override in subclasses."""
         return []
@@ -236,6 +272,8 @@ class HtmlExporter:
         """概览区块的过滤条件：限定到当前导出的文件。"""
         from ..storage.query_engine import Filters
 
+        if self._file_id is None:
+            return None
         return Filters(file_ids=[self._file_id])
 
     def _overview_section(self) -> str:
@@ -555,160 +593,264 @@ class HyCommonHtmlExporter(HtmlExporter):
 # ======================================================================
 
 class HyFrameworkHtmlExporter(HtmlExporter):
-    type_label = "HyFramework"
+    """HyFramework 浓缩错误模型导出 —— 面向开发的错误交付报告。
 
-    def __init__(self, engine: QueryEngine, file_id: int):
+    错误在解析期已被过滤(只留公司包帧/Caused by/触发SQL)并归一化分类,
+    报告按「错误种类」聚合, 每种可展开看具体错误块的 时间/服务/接口/
+    根因/公司调用链/触发SQL/Caused by 链 —— 开发拿着即可定位改哪个文件。
+    长内容(SQL/堆栈/调用链)一律限高滚动, 报告页不撑爆。
+    """
+
+    type_label = "HyFramework 错误分析"
+
+    #: 每种错误只展开一条代表样例(最近一次), 报告保持紧凑
+    _EXAMPLES_PER_KIND = 1
+    #: 错误种类可折叠块最多渲染几种
+    _KIND_BLOCKS = 15
+
+    def __init__(self, engine: QueryEngine, file_id: int | None = None):
         super().__init__(engine, file_id)
         from ..analysis.hyframework import HyFrameworkAnalyzers
 
         self._an = HyFrameworkAnalyzers(engine)
-        self._an.set_scope([file_id])
+        self._an.set_scope([file_id] if file_id is not None else None)
 
     def sections(self) -> list[str]:
         return [
             self._overview_section(),
-            self._service_section(),
-            self._error_section(),
+            self._kinds_section(),
+            self._interface_section(),
+            self._sql_section(),
+            self._db_section(),
+            self._files_section(),
         ]
 
     # ------------------------------------------------------------------
 
+    def _scope(self):
+        return self._file_filter()
+
     def _overview_section(self) -> str:
-        f = self._file_filter()
-        total = self._engine.count(f)
-        t0, t1 = self._engine.time_range(f)
-        t0s = datetime.fromtimestamp(t0 / 1000).strftime("%m-%d %H:%M") if t0 else "-"
-        t1s = datetime.fromtimestamp(t1 / 1000).strftime("%m-%d %H:%M") if t1 else "-"
-        svc = self._an.service.summary()
-        err = self._an.error.summary()
-        param = self._an.param.summary()
-
-        cards = "".join([
-            _card("总记录数", _fmt_num(total)),
-            _card("服务调用", _fmt_num(svc["total_calls"])),
-            _card("错误数", _fmt_num(err["total"])),
-            _card("配置警告", _fmt_num(param["total"])),
-            _card("时间范围", f"{t0s} ~ {t1s}"),
-        ])
-
-        chart_html = ""
-        levels = self._engine.level_counts(f)
-        if levels:
-            chart_html = self._chart(levels)
-
-        return f"<h2>概览</h2><div class='cards'>{cards}</div>{chart_html}"
-
-    def _service_section(self) -> str:
-        s = self._an.service.summary()
-        cards = "".join([
-            _card("服务应用数", _fmt_num(s["total_apps"])),
-            _card("总调用", _fmt_num(s["total_calls"])),
-            _card("平均耗时", _fmt_ms(s["avg_latency"])),
-            _card("最大耗时", _fmt_ms(s["max_latency"])),
-        ])
-
-        by_app = self._an.service.by_app(limit=self.max_rows)
-        app_rows = [
-            [_fmt_num(r["calls"]), _fmt_ms(r["avg_latency"]),
-             _fmt_ms(r["max_latency"]), r["app"]]
-            for r in by_app
-        ]
-        table = _html_table(
-            ["调用次数", "平均耗时", "最大耗时", "服务应用"],
-            app_rows,
-            col_classes=["w-col-num", "w-col-num", "w-col-num", "w-col-url"],
-        )
-
-        chart_html = self._chart(
-            [(r["app"], r["calls"]) for r in by_app]
-        ) if by_app else ""
-
-        slow = self._an.service.slow_calls(min_ms=1000, limit=self.max_rows)
-        slow_rows = [[r["ts"], _fmt_ms(r["call_latency"]), r["service_app"]]
-                     for r in slow]
-        slow_table = _html_table(
-            ["时间", "耗时", "服务应用"],
-            slow_rows,
-            col_classes=["w-col-time", "w-col-num", "w-col-url"],
-        )
-
-        return (
-            f"<h2>服务调用</h2><div class='cards'>{cards}</div>"
-            f"<div class='chart'>{chart_html}</div>{table}"
-            f"<h3>慢调用（&gt;1s）</h3>{slow_table}"
-        )
-
-    def _error_section(self) -> str:
-        s = self._an.error.summary()
-        by_kind = {k: v for k, v in s["by_kind"]}
+        f = self._scope()
+        s = self._an.error.summary(f)
         cards = "".join([
             _card("错误总数", _fmt_num(s["total"])),
-            _card("请求错误", _fmt_num(by_kind.get("req_error", 0))),
-            _card("资源错误", _fmt_num(by_kind.get("res_error", 0))),
-            _card("普通错误", _fmt_num(by_kind.get("error", 0))),
+            _card("涉及服务", _fmt_num(s["services"])),
+            _card("涉及Java文件", _fmt_num(s["java_files"])),
+            _card("数据库错误", _fmt_num(s["db_errors"])),
+            _card("时间范围", self._time_range_text(f)),
         ])
 
-        chart_html = self._chart(s["by_kind"]) if s["by_kind"] else ""
-
-        # 根因聚合（重点）
-        roots = self._an.error.by_root_cause(limit=min(20, self.max_rows))
-        root_rows = [[_fmt_num(r["count"]), r["root"], r.get("sql", "")] for r in roots]
-        root_table = _html_table(
-            ["次数", "根因", "触发SQL"],
-            root_rows,
-            col_classes=["w-col-num", "w-col-sql", "w-col-sql"],
-        )
-
-        urls = self._an.error.by_url(limit=min(20, self.max_rows))
-        url_rows = [[_fmt_num(r["n"]), r["url"]] for r in urls]
-        url_table = _html_table(
-            ["次数", "URL"],
-            url_rows,
-            col_classes=["w-col-num", "w-col-url"],
-        )
-
-        details = self._an.error.details(limit=self.max_rows)
-        det_rows = []
-        for r in details:
-            url = r.get("req_url") or r.get("res_url") or r.get("json_service_url") or ""
-            msg = r.get("err_msg") or r.get("res_detail") or r.get("error_head") or ""
-            det_rows.append([r["ts"], r["kind"], url, msg])
-        det_table = _html_table(
-            ["时间", "类型", "URL", "错误消息"],
-            det_rows,
-            col_classes=["w-col-time", "w-col-num", "w-col-url", "w-col-sql"],
-        )
-
-        return (
-            f"<h2>错误分析</h2><div class='cards'>{cards}</div>"
-            f"<div class='chart'>{chart_html}</div>"
-            f"<h3>错误按根因聚合（Caused by 最深层）</h3>{root_table}"
-            f"<h3>错误按 URL</h3>{url_table}"
-            f"<h3>错误明细</h3>{det_table}"
-        )
-
-    def _param_section(self) -> str:
-        s = self._an.param.summary()
-        cards = "".join([
-            _card("警告总数", _fmt_num(s["total"])),
-            _card("涉及参数", _fmt_num(s["distinct_params"])),
-        ])
-
-        by_param = self._an.param.by_param(limit=self.max_rows)
-        param_rows = [[_fmt_num(r["n"]), r["param"]] for r in by_param]
-        param_table = _html_table(
-            ["次数", "参数名"],
-            param_rows,
-            col_classes=["w-col-num", "w-col-url"],
-        )
-
+        kinds = self._an.error.by_kind(f, limit=20)
         chart_html = self._chart(
-            [(r["param"], r["n"]) for r in by_param]
-        ) if by_param else ""
+            [(k["exc_chain"] or "（无异常链）", k["count"]) for k in kinds]
+        ) if kinds else ""
+
+        return f"<h2>概览</h2><div class='cards'>{cards}</div>" + (
+            f"<div class='chart'>{chart_html}</div>" if chart_html else ""
+        )
+
+    def _time_range_text(self, f) -> str:
+        flt = f if f is not None else self._an.error._scope(None)
+        where, params = self._an.error._where(flt)
+        with self._engine._conn() as c:
+            row = c.execute(
+                f"SELECT MIN(ts_epoch), MAX(ts_epoch) FROM framework_error_blocks b{where}",
+                params,
+            ).fetchone()
+        if not row or not row[0]:
+            return "-"
+        from datetime import datetime
 
         return (
-            f"<h2>配置警告</h2><div class='cards'>{cards}</div>"
-            f"<div class='chart'>{chart_html}</div>{param_table}"
+            datetime.fromtimestamp(row[0] / 1000).strftime("%m-%d %H:%M")
+            + " ~ "
+            + datetime.fromtimestamp(row[1] / 1000).strftime("%m-%d %H:%M")
+        )
+
+    # ------------------------------------------------------------------
+
+    def _kinds_section(self) -> str:
+        f = self._scope()
+        kinds = self._an.error.by_kind(f, limit=50)
+        if not kinds:
+            return "<h2>错误种类</h2><p class='empty'>未发现错误</p>"
+
+        rows = [
+            [_fmt_num(k["count"]), k["exc_chain"], k["root"],
+             k["entry_point"], k["sample_ts"]]
+            for k in kinds
+        ]
+        table = _html_table(
+            ["次数", "异常链", "根因（归一化）", "入口方法", "最近时间"],
+            rows,
+            col_classes=["w-col-num", "w-col-url", "w-col-sql", "w-col-url", "w-col-time"],
+        )
+
+        blocks = "".join(
+            self._kind_block(k) for k in kinds[: self._KIND_BLOCKS]
+        )
+        return (
+            "<h2>错误种类（按异常链 + 归一化根因聚合）</h2>"
+            f"{table}"
+            "<h3>按种类展开详情（点击 + 号）</h3>"
+            f"{blocks}"
+        )
+
+    def _kind_block(self, k: dict) -> str:
+        dets = self._an.error.details_for_kind(
+            k["exc_chain"], k["root"], self._scope(), limit=self._EXAMPLES_PER_KIND
+        )
+        items = "".join(self._err_item(d) for d in dets)
+        chain_lbl = f'<span class="chain-lbl">{_esc(k["exc_chain"])}</span>'
+        return (
+            f'<details class="err-kind"><summary>'
+            f'<span class="cnt">×{_fmt_num(k["count"])}</span>'
+            f'{_esc(k["root"][:120])}{chain_lbl}'
+            f"</summary><div class='kind-body'>{items}</div></details>"
+        )
+
+    def _err_item(self, d: dict) -> str:
+        det = self._an.error.block_detail(d["id"]) or d
+        ts = det.get("ts") or ""
+        parts = [f'<span class="lbl">时间</span>{_esc(ts)}']
+        if det.get("deployment"):
+            parts.append(f'<span class="lbl">部署</span>{_esc(det["deployment"])}')
+        if det.get("url_norm"):
+            parts.append(f'<span class="lbl">接口</span>{_esc(det["url_norm"])}')
+        if det.get("entry_point"):
+            parts.append(f'<span class="lbl">入口</span>{_esc(det["entry_point"])}')
+        if det.get("db_err_type"):
+            parts.append(f'<span class="chip chip-db">{_esc(det["db_err_type"])}</span>')
+        meta = '<div class="err-meta">' + "".join(parts) + "</div>"
+
+        head = (
+            f'<div class="err-meta"><span class="lbl">错误消息</span>'
+            f'{_esc(det.get("error_head") or "")}</div>'
+            f'<div class="err-meta"><span class="lbl">根因</span>'
+            f'{_esc(det.get("root_cause_raw") or "")}</div>'
+        )
+        chain = self._chain_html(det)
+
+        sql = ""
+        raw_sql = det.get("trigger_sql_raw") or ""
+        if raw_sql:
+            sql = (
+                f'<div class="sql-labels"><span class="lbl">触发 SQL</span>'
+                f'（{len(raw_sql)} 字符）</div>'
+                f'<pre class="sqlpre">{_esc(raw_sql)}</pre>'
+            )
+        causes = ""
+        caused = det.get("caused_by") or []
+        if caused:
+            body = "\n\n".join(f"#{i + 1} {c}" for i, c in enumerate(caused))
+            causes = (
+                f'<div class="sql-labels"><span class="lbl">Caused by 链</span></div>'
+                f'<pre class="sqlpre">{_esc(body)}</pre>'
+            )
+        return f'<div class="err-item">{meta}{head}{chain}{sql}{causes}</div>'
+
+    def _chain_html(self, det: dict) -> str:
+        frames = det.get("frames") or []
+        top = det.get("top_frame_count") or 0
+        chain = list(reversed(frames[:top])) + frames[top:]
+        if not chain:
+            return ""
+        lines = []
+        n = len(chain)
+        for i, f in enumerate(chain):
+            short = (f.get("cls") or "").split(".")[-1] or "?"
+            loc = f"{f.get('file')}:{f.get('line')}" if f.get("line") else f.get("file")
+            txt = f"{i + 1:>2}. {short}.{f.get('method')}({loc})"
+            if i == 0:
+                txt = f'<span class="entry">{_esc(txt)}</span>'
+            elif i == n - 1:
+                txt = f'<span class="root">{_esc(txt)} ← 根因</span>'
+            else:
+                txt = _esc(txt)
+            lines.append(txt)
+        return (
+            '<div class="sql-labels"><span class="lbl">公司调用链（入口→根因）</span></div>'
+            f'<pre class="chain">{"\n".join(lines)}</pre>'
+        )
+
+    # ------------------------------------------------------------------
+
+    def _interface_section(self) -> str:
+        f = self._scope()
+        rows = self._an.error.by_interface(f, limit=self.max_rows)
+        if not rows:
+            return "<h2>接口统计</h2><p class='empty'>无</p>"
+        table_rows = [
+            [_fmt_num(r["n"]), r["url"], r["service"] or "-", _fmt_num(r["methods"])]
+            for r in rows
+        ]
+        chart_html = self._chart([(r["url"], r["n"]) for r in rows[:10]]) if rows else ""
+        return (
+            "<h2>接口统计（归一化 URL，路径参数→{id}）</h2>"
+            f"<div class='chart'>{chart_html}</div>"
+            + _html_table(
+                ["次数", "接口", "服务", "方法数"],
+                table_rows,
+                col_classes=["w-col-num", "w-col-url", "w-col-url", "w-col-num"],
+            )
+        )
+
+    def _sql_section(self) -> str:
+        f = self._scope()
+        rows = self._an.error.by_sql(f, limit=self.max_rows)
+        if not rows:
+            return "<h2>SQL 统计</h2><p class='empty'>无</p>"
+        table_rows = [
+            [_fmt_num(r["n"]), _fmt_num(r["methods"]), r["sql"][:240]]
+            for r in rows
+        ]
+        return (
+            "<h2>SQL 统计（同一条 SQL 不同参数归一组）</h2>"
+            + _html_table(
+                ["次数", "方法数", "SQL"],
+                table_rows,
+                col_classes=["w-col-num", "w-col-num", "w-col-sql"],
+            )
+        )
+
+    def _db_section(self) -> str:
+        f = self._scope()
+        rows = self._an.error.by_db(f, limit=20)
+        if not rows:
+            return "<h2>数据库错误</h2><p class='empty'>无</p>"
+        table_rows = [
+            [_fmt_num(r["n"]), r["db_err_type"], r["db_table"] or "-",
+             _fmt_num(r["methods"])]
+            for r in rows
+        ]
+        chart_html = self._chart([(r["db_err_type"], r["n"]) for r in rows]) if rows else ""
+        return (
+            "<h2>数据库错误（按错误性质）</h2>"
+            f"<div class='chart'>{chart_html}</div>"
+            + _html_table(
+                ["次数", "错误性质", "示例表", "方法数"],
+                table_rows,
+                col_classes=["w-col-num", "w-col-url", "w-col-url", "w-col-num"],
+            )
+        )
+
+    def _files_section(self) -> str:
+        f = self._scope()
+        rows = self._an.error.by_java_file(f, limit=self.max_rows)
+        if not rows:
+            return "<h2>涉及 Java 文件</h2><p class='empty'>无</p>"
+        table_rows = [
+            [_fmt_num(r["n"]), r["file"], _fmt_num(r["methods"]), _fmt_num(r["occurrences"])]
+            for r in rows
+        ]
+        return (
+            "<h2>涉及 Java 文件（按出错错误块数）</h2>"
+            + _html_table(
+                ["错误块数", "Java 文件", "方法数", "帧出现次数"],
+                table_rows,
+                col_classes=["w-col-num", "w-col-url", "w-col-num", "w-col-num"],
+            )
         )
 
 

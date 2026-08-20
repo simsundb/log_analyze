@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..parsers.parser_registry import ParserRegistry
-from ..export import export_all, export_single
+from ..export import export_all, export_scope_excel, export_single
+from ..export.report_bundle import deployment_prefix
 from ..storage.query_engine import QueryEngine
 from ..utils import app_log
 from .analyze_worker import AnalyzeWorker
@@ -110,6 +111,8 @@ class MainWindow(QMainWindow):
         m_export = mb.addMenu("导出(&E)")
         act_html = m_export.addAction("导出当前文件报告...")
         act_html.triggered.connect(self._export_current)
+        act_excel = m_export.addAction("导出当前文件Excel...")
+        act_excel.triggered.connect(self._export_current_excel)
         act_all = m_export.addAction("导出所有文件报告...")
         act_all.triggered.connect(self._export_all)
 
@@ -267,7 +270,7 @@ class MainWindow(QMainWindow):
         self._worker = None
 
     def _export_current(self) -> None:
-        """导出当前选中文件的报告为独立 HTML 文件。"""
+        """导出当前选中文件的报告为独立 HTML 文件(文件名取部署名前缀)。"""
         if self._engine is None:
             QMessageBox.warning(self, "提示", "请先分析日志。")
             return
@@ -278,7 +281,7 @@ class MainWindow(QMainWindow):
         info = next((f for f in self._engine.files() if f["id"] == fid), None)
         if info is None:
             return
-        default_name = info["path"].split("/")[-1].rsplit(".log", 1)[0] + ".html"
+        default_name = deployment_prefix(info["path"]) + ".html"
         dest, _ = QFileDialog.getSaveFileName(
             self, "导出当前文件报告", default_name, "HTML 报告 (*.html)"
         )
@@ -288,6 +291,29 @@ class MainWindow(QMainWindow):
             dest += ".html"
         self._run_export(lambda: export_single(self._engine, fid, dest),
                          f"报告已导出：{dest}")
+
+    def _export_current_excel(self) -> None:
+        """导出当前选中文件的错误分析为 Excel(文件名取部署名前缀)。"""
+        if self._engine is None:
+            QMessageBox.warning(self, "提示", "请先分析日志。")
+            return
+        fid = self._file_panel.current_file_id()
+        if fid < 0:
+            QMessageBox.warning(self, "提示", "请先在文件列表中选择一个文件。")
+            return
+        info = next((f for f in self._engine.files() if f["id"] == fid), None)
+        if info is None:
+            return
+        default_name = deployment_prefix(info["path"]) + ".xlsx"
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "导出当前文件Excel", default_name, "Excel 文件 (*.xlsx)"
+        )
+        if not dest:
+            return
+        if not dest.endswith(".xlsx"):
+            dest += ".xlsx"
+        self._run_export(lambda: export_scope_excel(self._engine, dest, [fid]),
+                         f"Excel已导出：{dest}")
 
     def _export_all(self) -> None:
         """导出所有已分析文件的报告，两层压缩包。"""

@@ -1,0 +1,382 @@
+{
+  "_regression_verify.py": {
+    "mtime": 1787202767.8301039,
+    "ast_hash": "add0807df4e31247059ba85d150cdc15",
+    "semantic_hash": ""
+  },
+  "build.sh": {
+    "mtime": 1786324465.113691,
+    "ast_hash": "a877e81fdfd755f388c85a050a50e56e",
+    "semantic_hash": ""
+  },
+  "main.py": {
+    "mtime": 1786324465.1139622,
+    "ast_hash": "cb0ddb0adbc2501b521571541c782ed5",
+    "semantic_hash": ""
+  },
+  "rthook_fix_pyside6_signature.py": {
+    "mtime": 1786324465.114223,
+    "ast_hash": "84c56c7bd08f479a1edabf9d3b19f20b",
+    "semantic_hash": ""
+  },
+  "src/__init__.py": {
+    "mtime": 1786324465.1143584,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "src/analysis/__init__.py": {
+    "mtime": 1786324465.11453,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "src/analysis/hycommon/__init__.py": {
+    "mtime": 1786324465.114778,
+    "ast_hash": "9ffa9078697501f1ede566f5527d297a",
+    "semantic_hash": ""
+  },
+  "src/analysis/hycommon/error_stats.py": {
+    "mtime": 1786324465.1149437,
+    "ast_hash": "9bae82f31252a721e21d62981d6a6a0e",
+    "semantic_hash": ""
+  },
+  "src/analysis/hycommon/large_result.py": {
+    "mtime": 1786324465.1150708,
+    "ast_hash": "1d129171df2689cdc3d23d851078b289",
+    "semantic_hash": ""
+  },
+  "src/analysis/hycommon/service_stats.py": {
+    "mtime": 1786324465.115211,
+    "ast_hash": "62d82fe0f6200ebb7b41e9cddb75f350",
+    "semantic_hash": ""
+  },
+  "src/analysis/hycommon/sql_perf.py": {
+    "mtime": 1786327095.300103,
+    "ast_hash": "bf05a1e5b72f486798823e80a11ca5f3",
+    "semantic_hash": ""
+  },
+  "src/analysis/hycommon/time_series.py": {
+    "mtime": 1786324465.1155398,
+    "ast_hash": "3fd37bdb686af9b0223518b1e508229d",
+    "semantic_hash": ""
+  },
+  "src/analysis/hyframework/__init__.py": {
+    "mtime": 1786324465.1157522,
+    "ast_hash": "c60dfeca154b9742897ec459adc5ac33",
+    "semantic_hash": ""
+  },
+  "src/analysis/hyframework/framework_error.py": {
+    "mtime": 1787203164.1458344,
+    "ast_hash": "98f58a9ea6f2ce2aae8512367b39ec69",
+    "semantic_hash": ""
+  },
+  "src/analysis/hyframework/param_warn.py": {
+    "mtime": 1786324465.1160383,
+    "ast_hash": "82c6a7a956111ae0dd9ad0ef7336f8a5",
+    "semantic_hash": ""
+  },
+  "src/analysis/hyframework/service_call.py": {
+    "mtime": 1786324465.116168,
+    "ast_hash": "a9b3f24df370289e8d62b43e7af1f467",
+    "semantic_hash": ""
+  },
+  "src/app.py": {
+    "mtime": 1786327386.8572166,
+    "ast_hash": "9ccd17184570327f757699d0a3434edd",
+    "semantic_hash": ""
+  },
+  "src/export/__init__.py": {
+    "mtime": 1787202945.8158228,
+    "ast_hash": "60d8d8d2b055769312b047d42126ef6b",
+    "semantic_hash": ""
+  },
+  "src/export/excel_exporter.py": {
+    "mtime": 1787203181.510151,
+    "ast_hash": "916ab5d16fe5ab2fed2994ce2a831a9f",
+    "semantic_hash": ""
+  },
+  "src/export/html_exporter.py": {
+    "mtime": 1787203174.6389196,
+    "ast_hash": "8f28c1d17b65722228c71e6fbeb299d1",
+    "semantic_hash": ""
+  },
+  "src/export/report_bundle.py": {
+    "mtime": 1787203169.44081,
+    "ast_hash": "2bc81b80f67fac2a87d575c24d3dbadc",
+    "semantic_hash": ""
+  },
+  "src/models/__init__.py": {
+    "mtime": 1786324465.1170902,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "src/models/framework_block.py": {
+    "mtime": 1787203116.254573,
+    "ast_hash": "81b03f1c1fabced90ad614ea5e7c4b99",
+    "semantic_hash": ""
+  },
+  "src/models/hycommon_entry.py": {
+    "mtime": 1786324465.1172664,
+    "ast_hash": "fb028417cac0558380226d7d16169eb4",
+    "semantic_hash": ""
+  },
+  "src/models/hyframework_entry.py": {
+    "mtime": 1786324465.117393,
+    "ast_hash": "38a4b01a0e8795441800ff3a432789c7",
+    "semantic_hash": ""
+  },
+  "src/models/log_entry.py": {
+    "mtime": 1786324465.1175292,
+    "ast_hash": "9096192f1d374bdcd4d5c784b0c5fba8",
+    "semantic_hash": ""
+  },
+  "src/parsers/__init__.py": {
+    "mtime": 1786324465.1177292,
+    "ast_hash": "533190f97d4ff3cb1ccff1ec11e3032b",
+    "semantic_hash": ""
+  },
+  "src/parsers/base_parser.py": {
+    "mtime": 1786324465.1178646,
+    "ast_hash": "b44f5fabc4272f7e812223477988f255",
+    "semantic_hash": ""
+  },
+  "src/parsers/hycommon_parser.py": {
+    "mtime": 1786324465.1180432,
+    "ast_hash": "e41e0e6ad26d55398b7e66b467acdbe7",
+    "semantic_hash": ""
+  },
+  "src/parsers/hyframework_parser.py": {
+    "mtime": 1787202743.311918,
+    "ast_hash": "34773be3a906726986d248c275cb72a3",
+    "semantic_hash": ""
+  },
+  "src/parsers/parser_registry.py": {
+    "mtime": 1786324465.1183312,
+    "ast_hash": "6dcdce01a5d9954d6eaf4c19ab736080",
+    "semantic_hash": ""
+  },
+  "src/storage/__init__.py": {
+    "mtime": 1786324465.1184525,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "src/storage/indexer.py": {
+    "mtime": 1787203136.779719,
+    "ast_hash": "85b1946097f1a2502161355778320d9f",
+    "semantic_hash": ""
+  },
+  "src/storage/query_engine.py": {
+    "mtime": 1786324465.1190615,
+    "ast_hash": "6cb1b66e5bec359cbf152a9d2314153a",
+    "semantic_hash": ""
+  },
+  "src/ui/__init__.py": {
+    "mtime": 1786324465.1191885,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "src/ui/analyze_worker.py": {
+    "mtime": 1786324465.119357,
+    "ast_hash": "f39944d01c3179a68ef084392f5cef26",
+    "semantic_hash": ""
+  },
+  "src/ui/common/__init__.py": {
+    "mtime": 1786324465.1194804,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "src/ui/common/chart_widget.py": {
+    "mtime": 1786324465.1196778,
+    "ast_hash": "cd3c5f668ec98d5bc1f5cb2490f5b234",
+    "semantic_hash": ""
+  },
+  "src/ui/common/detail_table_view.py": {
+    "mtime": 1786328948.8572147,
+    "ast_hash": "f923f9c28289c7d781a598bc60ed01c5",
+    "semantic_hash": ""
+  },
+  "src/ui/common/filter_bar.py": {
+    "mtime": 1786324465.1199753,
+    "ast_hash": "c683b8eb9d0433b20cda84a2c72020c0",
+    "semantic_hash": ""
+  },
+  "src/ui/common/help_dialog.py": {
+    "mtime": 1786329198.1958578,
+    "ast_hash": "c210c5223868e519642c28e41a8e0fd2",
+    "semantic_hash": ""
+  },
+  "src/ui/common/log_table_view.py": {
+    "mtime": 1786324465.12026,
+    "ast_hash": "f6dcb1202a99cafb7bb513bf76c4fc7a",
+    "semantic_hash": ""
+  },
+  "src/ui/common/progress_dialog.py": {
+    "mtime": 1786324465.1203787,
+    "ast_hash": "fab8920a814a2ec8ca26d83e522ec7eb",
+    "semantic_hash": ""
+  },
+  "src/ui/common/raw_log_tab.py": {
+    "mtime": 1786324465.1205068,
+    "ast_hash": "154358f1622e0999377eaaf69fec07de",
+    "semantic_hash": ""
+  },
+  "src/ui/common/search_bar.py": {
+    "mtime": 1786324465.12069,
+    "ast_hash": "c87f8c73169aebcb8185f5b620ebe9ee",
+    "semantic_hash": ""
+  },
+  "src/ui/common/sql_slow_detail_dialog.py": {
+    "mtime": 1786328675.2228363,
+    "ast_hash": "f14b29a877a4bac733c3739874d05f49",
+    "semantic_hash": ""
+  },
+  "src/ui/common/stats_cards.py": {
+    "mtime": 1786324465.1207995,
+    "ast_hash": "0ca3073c86fc40aa9c27d3a79fc74126",
+    "semantic_hash": ""
+  },
+  "src/ui/file_panel.py": {
+    "mtime": 1786324465.120951,
+    "ast_hash": "ceb0c16765e9dc0680d3c821522e5f23",
+    "semantic_hash": ""
+  },
+  "src/ui/main_window.py": {
+    "mtime": 1787203074.9522343,
+    "ast_hash": "10c113471e454b481afbab9dca23825a",
+    "semantic_hash": ""
+  },
+  "src/ui/panel_manager.py": {
+    "mtime": 1786324465.121345,
+    "ast_hash": "d95ab1b3b81a1bfac6a663fe1b3d44bc",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/__init__.py": {
+    "mtime": 1786324465.1215189,
+    "ast_hash": "65e2dd57fb0b3202eac7fda013ba9508",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/base_panel.py": {
+    "mtime": 1786324465.1216376,
+    "ast_hash": "ba11d727df732a2b9a183a532b4cfe48",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hycommon/__init__.py": {
+    "mtime": 1786324465.1218204,
+    "ast_hash": "70f3a8ccac31c395607f4ab2e61d3f78",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hycommon/error_tab.py": {
+    "mtime": 1786324465.1219625,
+    "ast_hash": "c014e26e0e49ef6677f4443a181cb006",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hycommon/hycommon_panel.py": {
+    "mtime": 1786324465.12208,
+    "ast_hash": "af862a380d7dd8806fd8494aad476e19",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hycommon/large_result_tab.py": {
+    "mtime": 1786324465.1222048,
+    "ast_hash": "1dbc949986c87e4dee427716ef861b54",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hycommon/overview_tab.py": {
+    "mtime": 1786324465.1223464,
+    "ast_hash": "c60c1f7599613968ac0d02e0caf01381",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hycommon/service_tab.py": {
+    "mtime": 1786324465.12248,
+    "ast_hash": "c42ffb25cf117b4d190082ad8f372628",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hycommon/sql_perf_tab.py": {
+    "mtime": 1786328684.3718576,
+    "ast_hash": "615037484e4a4dba07ad6b9ba20c65a7",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hyframework/__init__.py": {
+    "mtime": 1786324465.1228049,
+    "ast_hash": "c5af97ad31c9d1591d93e7d7ba5ddc49",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hyframework/framework_error_tab.py": {
+    "mtime": 1787203190.4542964,
+    "ast_hash": "be515ec84451bd73d780e5a5ee03d013",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hyframework/framework_overview_tab.py": {
+    "mtime": 1787203043.22602,
+    "ast_hash": "ea442091d7fc6365a044a18127f2dced",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hyframework/hyframework_panel.py": {
+    "mtime": 1787203054.4676075,
+    "ast_hash": "71ff5a2e9c1be11ca8e1a0ae0890679f",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hyframework/param_warn_tab.py": {
+    "mtime": 1786324465.123262,
+    "ast_hash": "e67ce384b9bc9c3b41c8bc26787dd4a8",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/hyframework/service_call_tab.py": {
+    "mtime": 1786324465.123383,
+    "ast_hash": "5e6f18ff68f2edcb4bb22e5ec080145f",
+    "semantic_hash": ""
+  },
+  "src/ui/panels/panel_registry.py": {
+    "mtime": 1786324465.1236272,
+    "ast_hash": "816979f4c1de110ef55b9e691052a937",
+    "semantic_hash": ""
+  },
+  "src/utils/__init__.py": {
+    "mtime": 1786324465.1237428,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "src/utils/app_log.py": {
+    "mtime": 1786324465.1238816,
+    "ast_hash": "9906440baf96c2ca978def9f20c39548",
+    "semantic_hash": ""
+  },
+  "src/utils/exc_chain.py": {
+    "mtime": 1786324465.1240072,
+    "ast_hash": "c58ea2a799b1836d30d2178dd1d50e1f",
+    "semantic_hash": ""
+  },
+  "src/utils/normalize.py": {
+    "mtime": 1787202570.586807,
+    "ast_hash": "da9de7d7e728b7992bf6aee23392c9bf",
+    "semantic_hash": ""
+  },
+  "src/utils/timeparse.py": {
+    "mtime": 1786324465.1241071,
+    "ast_hash": "d9b85d2d4637f4bf9570c9d757293235",
+    "semantic_hash": ""
+  },
+  "CLAUDE.md": {
+    "mtime": 1786325811.6435375,
+    "ast_hash": "82efb97a359f5c7290bf2513d14686be",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1787203343.2573223,
+    "ast_hash": "2ba77ed60b6f02a8c9e3f521a9623bc5",
+    "semantic_hash": ""
+  },
+  "requirements.txt": {
+    "mtime": 1786324465.114086,
+    "ast_hash": "83c37bff816e1e93e27290d78d532498",
+    "semantic_hash": ""
+  },
+  "\u9700\u6c42\u6e05\u5355.md": {
+    "mtime": 1787203291.0135627,
+    "ast_hash": "8bffc83b684a1ece7eedba54bad54c92",
+    "semantic_hash": ""
+  },
+  "assets/app_icon.png": {
+    "mtime": 1786324465.1133873,
+    "ast_hash": "91539512bbf6abf3564dbb3e6c97f6e5",
+    "semantic_hash": ""
+  }
+}

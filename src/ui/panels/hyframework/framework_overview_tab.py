@@ -1,7 +1,7 @@
-"""HyFramework 分析概览 Tab。
+"""HyFramework 分析概览 Tab —— 浓缩错误块模型。
 
-「汇总」：统计卡片（总记录/服务调用/错误/参数警告）。
-「明细」：级别分布、消息类别分布、服务调用时序。
+「汇总」: 统计卡片(错误总数/涉及服务/涉及Java文件/数据库错误/时间范围)。
+「明细」: 错误种类分布、数据库错误分布、错误时序。
 """
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from datetime import datetime
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ....analysis.hyframework import HyFrameworkAnalyzers
-from ....storage.query_engine import Filters
 from ...common.chart_widget import ChartWidget
 from ...common.stats_cards import StatsCards
 
@@ -21,20 +20,20 @@ class FrameworkOverviewTab(QWidget):
         self.analyzers = analyzers
 
         self.cards = StatsCards([
-            ("总记录数", "-"),
-            ("服务调用", "-"),
-            ("错误数", "-"),
-            ("参数警告", "-"),
+            ("错误总数", "-"),
+            ("涉及服务", "-"),
+            ("涉及Java文件", "-"),
+            ("数据库错误", "-"),
             ("时间范围", "-"),
         ])
 
-        self._level_chart = ChartWidget()
         self._kind_chart = ChartWidget()
+        self._db_chart = ChartWidget()
         self._time_chart = ChartWidget()
 
         row = QHBoxLayout()
-        row.addWidget(self._level_chart, 1)
         row.addWidget(self._kind_chart, 1)
+        row.addWidget(self._db_chart, 1)
         row.addWidget(self._time_chart, 2)
 
         lay = QVBoxLayout(self)
@@ -46,64 +45,61 @@ class FrameworkOverviewTab(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        eng = self.analyzers.service._engine
-        scope = Filters()
-        if self.analyzers.service._file_ids:
-            scope.file_ids = self.analyzers.service._file_ids
-        total = eng.count(scope)
-        t0, t1 = eng.time_range(scope)
+        err = self.analyzers.error
+        s = err.summary()
+        self.cards.set_value(0, f"{s['total']:,}")
+        self.cards.set_value(1, f"{s['services']:,}")
+        self.cards.set_value(2, f"{s['java_files']:,}")
+        self.cards.set_value(3, f"{s['db_errors']:,}")
 
-        svc = self.analyzers.service.summary()
-        err = self.analyzers.error.summary()
-        param = self.analyzers.param.summary()
+        flt = err._scope(None)
+        where, params = err._where(flt)
+        with err._engine._conn() as c:
+            row = c.execute(
+                f"SELECT MIN(ts_epoch), MAX(ts_epoch) FROM framework_error_blocks b{where}",
+                params,
+            ).fetchone()
+        self.cards.set_value(4, self._time_str(row[0], row[1]))
 
-        self.cards.set_value(0, f"{total:,}")
-        self.cards.set_value(1, f"{svc['total_calls']:,}")
-        self.cards.set_value(2, f"{err['total']:,}")
-        self.cards.set_value(3, f"{param['total']:,}")
-        self.cards.set_value(4, self._time_str(t0, t1))
-
-        levels = eng.level_counts(scope)
-        if levels:
-            self._level_chart.pie([k or "?" for k, _ in levels],
-                                  [v for _, v in levels], "日志级别分布")
-        else:
-            self._level_chart.pie([], [], "日志级别分布")
-
-        # 消息类别分布（用扩展表 kind）
-        kinds = self._kind_counts(scope)
+        kinds = err.by_kind(limit=12)
         if kinds:
-            self._kind_chart.pie([k for k, _ in kinds], [v for _, v in kinds],
-                                 "消息类别分布")
+            self._kind_chart.bar(
+                [(k["exc_chain"] or "（无异常链）")[:18] for k in kinds],
+                [k["count"] for k in kinds],
+                "错误种类分布",
+            )
         else:
-            self._kind_chart.pie([], [], "消息类别分布")
+            self._kind_chart.bar([], [], "错误种类分布")
 
-        # 服务调用时序
-        timeline = self.analyzers.param.timeline()
+        dbs = err.by_db(limit=10)
+        if dbs:
+            self._db_chart.pie(
+                [d["db_err_type"] for d in dbs],
+                [d["n"] for d in dbs],
+                "数据库错误分布",
+            )
+        else:
+            self._db_chart.pie([], [], "数据库错误分布")
+
+        timeline = self._error_timeline()
         if timeline:
-            self._time_chart.bar([t[5:] for t, _ in timeline],
-                                 [v for _, v in timeline],
-                                 "配置警告时序", "次数")
+            self._time_chart.bar(
+                [h[5:] for h, _ in timeline], [v for _, v in timeline], "错误时序", "错误数"
+            )
+        else:
+            self._time_chart.bar([], [], "错误时序", "错误数")
 
-    def _kind_counts(self, scope: Filters):
-        where, params = self._ext_where(scope)
+    def _error_timeline(self) -> list[tuple[str, int]]:
+        err = self.analyzers.error
+        flt = err._scope(None)
+        where, params = err._where(flt)
         sql = (
-            "SELECT d.kind, COUNT(*) n FROM entries e "
-            "JOIN hyframework d ON d.entry_id = e.id "
-            f"{where} GROUP BY d.kind ORDER BY n DESC"
+            "SELECT strftime('%Y-%m-%d %H:00', ts_epoch / 1000, 'unixepoch', "
+            "'localtime') h, COUNT(*) n "
+            f"FROM framework_error_blocks b{where} GROUP BY h ORDER BY h"
         )
-        with self.analyzers.service._engine._conn() as c:
-            return [(r["kind"], r["n"]) for r in c.execute(sql, params)]
-
-    @staticmethod
-    def _ext_where(f: Filters):
-        clauses = []
-        params = []
-        if f.file_ids:
-            clauses.append("e.file_id IN (" + ",".join("?" * len(f.file_ids)) + ")")
-            params.extend(f.file_ids)
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        return where, params
+        with err._engine._conn() as c:
+            return [(r["h"], r["n"]) for r in c.execute(sql, params)]
 
     @staticmethod
     def _time_str(t0, t1) -> str:
