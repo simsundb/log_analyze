@@ -5,61 +5,56 @@
 # SpringBoot 应用日志分析工具
 # ============================================================
 #
-# 【使用示例】
+# 使用示例：
 #
 # 1. 分析单个日志文件
-#    python .\zygkzx_ythlog_analyzer.py -f .\application.log
+# python .\zygkzx_ythlog_analyzer.py -f .\application.log
 #
 # 2. 分析整个日志目录
-#    python .\zygkzx_ythlog_analyzer.py -d .\2026-08-22\
+# python .\zygkzx_ythlog_analyzer.py -d .\2026-08-22
 #
 # 3. 指定并行线程数
-#    python .\zygkzx_ythlog_analyzer.py -d .\2026-08-22\ -w 4
+# python .\zygkzx_ythlog_analyzer.py -d .\2026-08-22 -w 4
 #
 # 4. 指定输出目录
-#    python .\zygkzx_ythlog_analyzer.py -d .\2026-08-22\ -o .\report
+# python .\zygkzx_ythlog_analyzer.py -d .\2026-08-22 -o .\report
 #
-# 5. 指定日志文件和输出目录
-#    python .\zygkzx_ythlog_analyzer.py ^
-#        -f .\application.log ^
-#        -o .\report
+# 5. 指定单个文件和输出目录
+# python .\zygkzx_ythlog_analyzer.py ^
+#     -f .\application.log ^
+#     -o .\report
 #
-# 6. 指定线程和输出目录
-#    python .\zygkzx_ythlog_analyzer.py ^
-#        -d .\2026-08-22\ ^
-#        -w 4 ^
-#        -o .\report
+# 6. 指定目录、线程和输出目录
+# python .\zygkzx_ythlog_analyzer.py ^
+#     -d .\2026-08-22 ^
+#     -w 4 ^
+#     -o .\report
 #
 # 7. 指定输出文件名前缀
-#    python .\zygkzx_ythlog_analyzer.py ^
-#        -d .\2026-08-22\ ^
-#        --prefix my_log
+# python .\zygkzx_ythlog_analyzer.py ^
+#     -d .\2026-08-22 ^
+#     --prefix my_log
 #
-#
-# 【参数说明】
+# 参数：
 #
 # -f, --file
-#     指定单个日志文件。
+#     分析单个日志文件。
 #
 # -d, --dir
-#     指定日志目录。
-#     程序递归扫描目录下所有 *.log 文件。
+#     分析日志目录，递归扫描 *.log。
 #
 # -w, --workers
-#     并行分析线程数。
-#     默认：8
+#     并行线程数，默认 8。
 #
 # -o, --output
-#     HTML 和 Excel 报告输出目录。
-#     默认：report
+#     HTML、Excel 输出目录，默认 report。
 #
 # --prefix
 #     输出文件名前缀。
-#     默认：zygkzx_ythwfw_log
+#     默认 zygkzx_ythwfw_log
 #
-# 【注意】
-#
-# -f 和 -d 二选一，不能同时使用。
+# 注意：
+# -f 和 -d 二选一。
 #
 # ============================================================
 
@@ -162,6 +157,328 @@ JVM_KEYS = (
 
 
 # ============================================================
+# 微服务对照表
+#
+# 每一项：
+# 微应用英文 | 模块 | 微服务名称 | 微服务英文
+#
+# 原 Excel 中合并单元格导致的空白已经在这里展开。
+# ============================================================
+
+SERVICE_ROWS = [
+
+    # mk-ams-bi
+    ("mk-ams-bi", "抄核（崔兆峰）", "电价微服务",
+     "gbc-ebsc-elecprice-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "月度计划微服务",
+     "gbc-ebsc-mrplan-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "月度抄表微服务",
+     "gbc-ebsc-mr-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "月度核算微服务",
+     "gbc-ebsc-calc-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "月度发行微服务",
+     "gbc-ebsc-invoicing-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "账单微服务",
+     "gbc-ebsc-bill-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "退补工单微服务",
+     "gbc-ebsc-workorder-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "计费辅助微服务",
+     "gbc-ebsc-assist-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "算费后台服务微服务",
+     "gbc-ebsc-calcengine-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "计费外部渠道接口微服务",
+     "gbc-ebsc-external-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "计费外部接口微服务",
+     "gbc-ebsc-restful-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "模拟算费微服务",
+     "gbc-ebsc-simulation-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "月度开放微服务",
+     "gbc-ebsc-monthlyplan-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "费控日开放微服务",
+     "gbc-ebsc-dailyplan-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "费控日抄表算费微服务",
+     "gbc-ebsc-dailycharge-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "月度抄表算费流程微服务",
+     "gbc-ebsc-chargeflow-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "费控日抄表算费流程微服务",
+     "gbc-ebsc-dailychargeflow-service"),
+    ("mk-ams-bi", "抄核（崔兆峰）", "计费中心APP个性化微服务",
+     "gbc-ebsc-app-service"),
+
+    # mk-ams-ac
+    ("mk-ams-ac", "收款（崔兆峰）", "收退费微服务",
+     "gbc-assc-charge-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "对账微服务",
+     "gbc-assc-check-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "欠费微服务",
+     "gbc-assc-arrears-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "催收微服务",
+     "gbc-assc-collection-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "信用评价微服务",
+     "gbc-assc-credit-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "票单微服务",
+     "gbc-assc-invoice-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "费控微服务",
+     "gbc-assc-costcntl-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "账务辅助微服务",
+     "gbc-assc-assist-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "账务外部接口微服务",
+     "gbc-assc-restful-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "银电联网微服务",
+     "gbc-assc-bankpower-service"),
+    ("mk-ams-ac", "收款（崔兆峰）", "账务中心APP个性化微服务",
+     "gbc-assc-app-service"),
+
+    # mk-ams-wo
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "业务报装管理微服务",
+     "gbc-wosc-apply-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "勘察装拆管理微服务",
+     "gbc-wosc-prospecting-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "供用电合同及供电方案管理微服务",
+     "gbc-wosc-contract-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "业扩工程管理微服务",
+     "gbc-wosc-project-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "工作单管理微服务",
+     "gbc-wosc-workorder-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "外部集成协同管理微服务",
+     "gbc-wosc-integrate-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "报表统计查询管理微服务",
+     "gbc-wosc-report-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "电网档案管理微服务",
+     "gbc-wosc-powergrid-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "客户档案管理微服务",
+     "gbc-wosc-customer-service"),
+    ("mk-ams-wo", "业扩管理(杨泽星 张伟)", "业扩中心APP个性化微服务",
+     "gbc-wosc-app-service"),
+
+    # mk-ams-sv
+    ("mk-ams-sv", "渠道管理（卜宪祥）", "诉求处理微服务",
+     "gbc-cssc-appealprocess-service"),
+    ("mk-ams-sv", "渠道管理（卜宪祥）", "业务分析微服务",
+     "gbc-cssc-busianalysis-service"),
+    ("mk-ams-sv", "渠道管理（卜宪祥）", "工作管理微服务",
+     "gbc-cssc-workmgt-service"),
+    ("mk-ams-sv", "渠道管理（卜宪祥）", "渠道管理微服务",
+     "gbc-cssc-channelmgt-service"),
+    ("mk-ams-sv", "渠道管理（卜宪祥）", "知识管理微服务",
+     "gbc-cssc-knowledgemgt-service"),
+    ("mk-ams-sv", "渠道管理（卜宪祥）", "外部集成管理微服务",
+     "gbc-cssc-restful-service"),
+
+    # mk-ams-so
+    ("mk-ams-so", "评价反馈管理（卜宪祥）", "评价管理微服务",
+     "gbc-cssc-evaluationmgt-service"),
+    ("mk-ams-so", "评价反馈管理（卜宪祥）", "考核管理微服务",
+     "gbc-cssc-assessmgt-service"),
+    ("mk-ams-so", "评价反馈管理（卜宪祥）", "调度管理微服务",
+     "gbc-cssc-dispatchmgt-service"),
+
+    # mk-ams-sr
+    ("mk-ams-sr", "客户管理（卜宪祥）", "客户管理微服务",
+     "gbc-cssc-customermgt-service"),
+    ("mk-ams-sr", "客户管理（卜宪祥）", "活动管理微服务",
+     "gbc-cssc-eventmgt-service"),
+    ("mk-ams-sr", "客户管理（卜宪祥）", "产品管理微服务",
+     "gbc-cssc-productmgt-service"),
+    ("mk-ams-sr", "客户管理（卜宪祥）", "客服中心APP个性化微服务",
+     "gbc-cssc-app-service"),
+
+    # mk-ams-ts
+    ("mk-ams-ts", "市场化交易（柳晓鹏）", "市场化档案微服务",
+     "gbc-tssc-files-service"),
+    ("mk-ams-ts", "市场化交易（柳晓鹏）", "市场化月度抄表微服务",
+     "gbc-tssc-mr-service"),
+    ("mk-ams-ts", "市场化交易（柳晓鹏）", "市场化月度结算微服务",
+     "gbc-tssc-settle-service"),
+    ("mk-ams-ts", "市场化交易（柳晓鹏）", "现货日清结算微服务",
+     "gbc-tssc-spotsettle-service"),
+    ("mk-ams-ts", "市场化交易（柳晓鹏）", "现货准入微服务",
+     "gbc-tssc-spotaccess-service"),
+    ("mk-ams-ts", "市场化交易（柳晓鹏）", "市场化对外接口微服务",
+     "gbc-tssc-restful-service"),
+    ("mk-ams-ts", "市场化交易（柳晓鹏）", "市场化交易APP个性化微服务",
+     "gbc-tssc-app-service"),
+
+    # mk-ams-pe
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "电厂档案微服务",
+     "gbc-pesc-files-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "新能源日清结算微服务",
+     "gbc-pesc-nedaysettle-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "新能源月度结算微服务",
+     "gbc-pesc-nemonthsettle-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "市场化日清结算微服务",
+     "gbc-pesc-mtdaysettle-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "非新能源结算微服务",
+     "gbc-pesc-monthsettle-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "跨省跨区结算微服务",
+     "gbc-pesc-crossprsettle-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "绿证核发微服务",
+     "gbc-pesc-gcissuance-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "购电数据分析微服务",
+     "gbc-pesc-datasa-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "购电模拟算费微服务",
+     "gbc-pesc-simulation-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "购电对外接口微服务",
+     "gbc-pesc-restful-service"),
+    ("mk-ams-pe", "购电交易（柳晓鹏）", "购电与结算APP个性化微服务",
+     "gbc-pesc-appl-service"),
+
+    # mk-ams-mc
+    ("mk-ams-mc", "电力市场建设（柳晓鹏）", "市场建设业务办理微服务",
+     "gbc-mcsc-process-service"),
+    ("mk-ams-mc", "电力市场建设（柳晓鹏）", "市场建设外接口微服务",
+     "gbc-mcsc-restful-service"),
+    ("mk-ams-mc", "电力市场建设（柳晓鹏）", "市场建设APP个性化微服务",
+     "gbc-mcsc-app-service"),
+
+    # mk-ams-mt
+    ("mk-ams-mt", "计量（姜博）", "项目微服务",
+     "gbc-mmsc-pmo-service"),
+    ("mk-ams-mt", "计量（姜博）", "需求需用微服务",
+     "gbc-mmsc-annualdemand-service"),
+    ("mk-ams-mt", "计量（姜博）", "建档检定微服务",
+     "gbc-mmsc-assetarchive-service"),
+    ("mk-ams-mt", "计量（姜博）", "计量包微服务",
+     "gbc-mmsc-mtwarehouse-service"),
+    ("mk-ams-mt", "计量（姜博）", "计量总线微服务",
+     "gbc-mmsc-mtbus-service"),
+    ("mk-ams-mt", "计量（姜博）", "领用竣工微服务",
+     "gbc-mmsc-prerun-service"),
+    ("mk-ams-mt", "计量（姜博）", "计量装拆微服务",
+     "gbc-mmsc-install-service"),
+    ("mk-ams-mt", "计量（姜博）", "计量运维微服务",
+     "gbc-mmsc-runfault-service"),
+    ("mk-ams-mt", "计量（姜博）", "计量退运微服务",
+     "gbc-mmsc-returnscrap-service"),
+    ("mk-ams-mt", "计量（姜博）", "计量质量微服务",
+     "gbc-mmsc-equipquality-service"),
+    ("mk-ams-mt", "计量（姜博）", "实验室微服务",
+     "gbc-mmsc-labmanage-service"),
+    ("mk-ams-mt", "计量（姜博）", "施工微服务",
+     "gbc-mmsc-construction-service"),
+    ("mk-ams-mt", "计量（姜博）", "计量中心APP个性化微服务",
+     "gbc-mmsc-app-service"),
+
+    # mk-ams-tm
+    ("mk-ams-tm", "班组标准化（周慎河）", "班组计划微服务",
+     "gbc-tmsc-plan-service"),
+    ("mk-ams-tm", "班组标准化（周慎河）", "班组工作票微服务",
+     "gbc-tmsc-workticket-service"),
+    ("mk-ams-tm", "班组标准化（周慎河）", "班组工作台管理微服务",
+     "gbc-tmsc-workbench-service"),
+    ("mk-ams-tm", "班组标准化（周慎河）", "班组班务微服务",
+     "gbc-tmsc-classaffairs-service"),
+    ("mk-ams-tm", "班组标准化（周慎河）", "班组APP个性化微服务",
+     "gbc-tmsc-app-service"),
+
+    # mk-ams-ec
+    ("mk-ams-ec", "用检（周慎河）", "用检微服务",
+     "gbc-ecsc-elecinspect-service"),
+    ("mk-ams-ec", "用检（周慎河）", "用检APP个性化微服务",
+     "gbc-ecsc-app-service"),
+
+    # mk-ams-de
+    ("mk-ams-de", "需求侧（柳晓鹏）", "需求侧微服务",
+     "gbc-desc-demandside-service"),
+    ("mk-ams-de", "需求侧（柳晓鹏）", "需求侧对外接口微服务",
+     "gbc-desc-restful-service"),
+    ("mk-ams-de", "需求侧（柳晓鹏）", "需求侧APP个性化微服务",
+     "gbc-desc-app-service"),
+
+    # mk-ams-ne
+    ("mk-ams-ne", "新能源档案（杨泽星）", "新能源档案外部接口微服务",
+     "gbc-nesc-integrate-service"),
+    ("mk-ams-ne", "新能源档案（杨泽星）", "新能源业务报装管理微服务",
+     "gbc-nesc-apply-service"),
+    ("mk-ams-ne", "新能源档案（杨泽星）", "新能源勘察装拆管理微服务",
+     "gbc-nesc-prospecting-service"),
+    ("mk-ams-ne", "新能源档案（杨泽星）", "新能源合同、协议、方案管理微服务",
+     "gbc-nesc-contract-service"),
+    ("mk-ams-ne", "新能源档案（杨泽星）", "新能源工程管理微服务",
+     "gbc-nesc-project-service"),
+    ("mk-ams-ne", "新能源档案（杨泽星）", "工作单管理微服务",
+     "gbc-nesc-workorder-service"),
+    ("mk-ams-ne", "新能源档案（杨泽星）", "新能源档案微服务",
+     "gbc-nesc-newenergy-service"),
+    ("mk-ams-ne", "新能源档案（杨泽星）", "新能源档案APP个性化微服务",
+     "gbc-nesc-app-service"),
+
+    # mk-ams-lm
+    ("mk-ams-lm", "线损（周慎河）", "线损微服务",
+     "gbc-lmsc-lineloss-service"),
+    ("mk-ams-lm", "线损（周慎河）", "线损APP个性化微服务",
+     "gbc-lmsc-app-service"),
+
+    # mk-ams-mi
+    ("mk-ams-mi", "稽查（周慎河）", "稽查微服务",
+     "gbc-misc-inspect-service"),
+    ("mk-ams-mi", "稽查（周慎河）", "稽查APP个性化微服务",
+     "gbc-misc-app-service"),
+
+    # mk-ams-po
+    ("mk-ams-po", "停电（周慎河）", "停电微服务",
+     "gbc-posc-outage-service"),
+    ("mk-ams-po", "停电（周慎河）", "停电APP个性化微服务",
+     "gbc-posc-app-service"),
+
+    # mk-ams-common
+    ("mk-ams-common", "公共服务中心（张牧阳）", "定时任务微服务",
+     "gbc-pssc-taskschedule-service"),
+    ("mk-ams-common", "公共服务中心（张牧阳）", "公共支撑微服务",
+     "gbc-pssc-syssupport-service"),
+    ("mk-ams-common", "公共服务中心（张牧阳）", "工单微服务",
+     "gbc-pssc-workflow-service"),
+    ("mk-ams-common", "公共服务中心（张牧阳）", "工作流引擎微服务",
+     "gbc-workflow-engine-service"),
+    ("mk-ams-common", "公共服务中心（张牧阳）", "外部接口微服务",
+     "gbc-pssc-restful-service"),
+    ("mk-ams-common", "公共服务中心（张牧阳）", "引擎微服务",
+     "gbc-pssc-engin-service"),
+    ("mk-ams-common", "公共服务中心（张牧阳）", "接口基础平台微服务",
+     "gbc-pssc-interfaceplat-service"),
+    ("mk-ams-common", "公共服务中心（张牧阳）", "公共服务中心APP个性化微服务",
+     "gbc-pssc-app-service"),
+
+    # 报表
+    ("mk-ams-report", "报表微服务", "报表微服务",
+     "gbc-pssc-report-service"),
+
+    # 消息中心
+    ("mk-ams-message", "消息中心微服务", "消息中心微服务",
+     "gbc-pssc-message-service"),
+
+    # mk-ams-ai
+    ("mk-ams-ai", "人工智能中心", "智能助手微服务",
+     "gbc-ai-assistant-service"),
+    ("mk-ams-ai", "人工智能中心", "智能推荐微服务",
+     "gbc-ai-recommend-service"),
+    ("mk-ams-ai", "人工智能中心", "智能提醒微服务",
+     "gbc-ai-remind-service"),
+    ("mk-ams-ai", "人工智能中心", "智能文档微服务",
+     "gbc-ai-doc-service"),
+    ("mk-ams-ai", "人工智能中心", "智能问数微服务",
+     "gbc-ai-data-service"),
+    ("mk-ams-ai", "人工智能中心", "智能运营微服务",
+     "gbc-ai-operation-service"),
+
+    # 大屏展示
+    ("", "大屏静态资源", "大屏展示微服务",
+     "gbc-mkpv-panoramicview-service"),
+]
+
+
+SERVICE_MAPPING = {
+    service_en.lower(): {
+        "app": app,
+        "module": module,
+        "service_name": service_name,
+        "service_en": service_en,
+    }
+    for app, module, service_name, service_en in SERVICE_ROWS
+}
+
+
+# ============================================================
 # HTML 转义
 # ============================================================
 
@@ -172,30 +489,10 @@ def esc(text):
 
 
 # ============================================================
-# 处理日志正文中的字面量 \n \t
+# 处理日志中的字面量 \n \t
 # ============================================================
 
 def normalize_log_escaped_newlines(text):
-    """
-    处理开发人员写入日志中的字面量：
-
-        \\n
-        \\t
-        \\r\\n
-
-    例如：
-
-        abc\\n\\tat com.csg.xxx.A.test(A.java:10)
-
-    转换为：
-
-        abc
-            at com.csg.xxx.A.test(A.java:10)
-
-    本函数只负责格式恢复，不负责归一化，
-    不删除 at，不删除 Caused by。
-    """
-
     if not text:
         return text
 
@@ -212,7 +509,6 @@ def normalize_log_escaped_newlines(text):
 # ============================================================
 
 def normalize_dynamic_values(text):
-
     if not text:
         return ""
 
@@ -220,17 +516,14 @@ def normalize_dynamic_values(text):
     result = []
 
     for line in lines:
-
         line = line.lower()
 
-        # 时间
         line = re.sub(
-            r"\d{4}-\d\d-\d\d \d\d:\d\d:\d+\.\d+",
+            r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+",
             "<TIME>",
             line
         )
 
-        # UUID
         line = re.sub(
             r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
             r"[0-9a-f]{4}-[0-9a-f]{12}\b",
@@ -239,14 +532,12 @@ def normalize_dynamic_values(text):
             flags=re.I
         )
 
-        # IP
         line = re.sub(
             r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
             "<IP>",
             line
         )
 
-        # 长十六进制 Token
         line = re.sub(
             r"\b[0-9a-f]{16,}\b",
             "<TOKEN>",
@@ -254,7 +545,6 @@ def normalize_dynamic_values(text):
             flags=re.I
         )
 
-        # 动态 ID
         line = re.sub(
             r"(token|traceid|chainid|requestid|taskid|sessionid)"
             r"\s*[:=]\s*[^,\s}\]]+",
@@ -263,14 +553,12 @@ def normalize_dynamic_values(text):
             flags=re.I
         )
 
-        # 普通数字
         line = re.sub(
             r"\b\d+\b",
             "<NUM>",
             line
         )
 
-        # 空白压缩
         line = re.sub(
             r"\s+",
             " ",
@@ -283,19 +571,16 @@ def normalize_dynamic_values(text):
 
 
 # ============================================================
-# 去除归一化第一行的日志固定前缀
+# 删除归一化第一行中的日志前缀
 #
 # 例如：
-#
 # <TIME> [http-nio-8280-exec-7] error xxx
 #
-# 归一化后：
-#
+# 变成：
 # xxx
 # ============================================================
 
 def remove_normalized_log_prefix(line):
-
     if not line:
         return line
 
@@ -317,8 +602,7 @@ def remove_normalized_log_prefix(line):
 # ============================================================
 # 归一化
 #
-# 只产生：
-#
+# 只保留：
 # 第一行
 # Caused by
 # Caused by
@@ -327,14 +611,12 @@ def remove_normalized_log_prefix(line):
 # ============================================================
 
 def normalize_error(text):
-
     if not text:
         return ""
 
     text = normalize_log_escaped_newlines(text)
     text = normalize_dynamic_values(text)
 
-    # Java 行号归一化
     text = re.sub(
         r"\(\w+\.java:\d+\)",
         "(JAVA_LINE)",
@@ -348,34 +630,24 @@ def normalize_error(text):
 
     result = []
 
-    # 第一行
-    first = remove_normalized_log_prefix(
-        lines[0]
-    )
+    first = remove_normalized_log_prefix(lines[0])
 
     if first:
         result.append(first)
 
-    # 所有 Caused by
     for line in lines[1:]:
-
         stripped = line.strip()
 
         if "caused by:" in stripped.lower():
             result.append(stripped)
 
-    # 去重
     final_lines = []
     seen = set()
 
     for line in result:
-
         key = line.strip()
 
-        if not key:
-            continue
-
-        if key in seen:
+        if not key or key in seen:
             continue
 
         seen.add(key)
@@ -389,7 +661,6 @@ def normalize_error(text):
 # ============================================================
 
 def classify(text):
-
     t = text.lower()
 
     if any(k in t for k in SQL_KEYS):
@@ -409,7 +680,6 @@ def classify(text):
 # ============================================================
 
 def is_business_line(line):
-
     s = line.strip()
 
     if not s.startswith("at "):
@@ -425,7 +695,6 @@ def is_business_line(line):
 # ============================================================
 
 def is_framework_line(line):
-
     s = line.strip()
 
     if not s.startswith("at "):
@@ -440,26 +709,25 @@ def is_framework_line(line):
 
 
 # ============================================================
-# 过滤详细内容中的框架堆栈
+# 过滤详细错误中的框架堆栈
 #
 # 保留：
-#   at com.csg
-#   at com.haiyisoft
-#   Caused by
-#   普通异常信息
+# at com.csg
+# at com.haiyisoft
+# Caused by
+# 普通异常信息
 #
-# 删除：
-#   com.cvicse.bixi
-#   com.cvicse.inforsuite
-#   Spring
-#   Apache
-#   java.*
-#   jakarta.*
-#   javax.*
+# 删除框架：
+# com.cvicse.bixi
+# com.cvicse.inforsuite
+# org.springframework
+# org.apache
+# java.*
+# jakarta.*
+# javax.*
 # ============================================================
 
 def filter_detail_framework_lines(text):
-
     if not text:
         return ""
 
@@ -469,43 +737,40 @@ def filter_detail_framework_lines(text):
     result = []
 
     for line in lines:
-
         stripped = line.strip()
 
         if not stripped:
             result.append("")
             continue
 
-        # Caused by 永远保留
-        if stripped.lower().startswith(
-            "caused by:"
-        ):
+        if stripped.lower().startswith("caused by:"):
             result.append(stripped)
             continue
 
-        # 框架 at 堆栈删除
         if is_framework_line(stripped):
             continue
 
-        # 业务 at 保留
         result.append(line.rstrip())
 
     return "\n".join(result).strip()
 
 
 # ============================================================
-# 提取错误详情
+# 提取错误详细内容
 #
-# 这里负责原始详细内容。
+# 这里完全不做归一化。
 #
-# 不做归一化。
-# 不删除 com.csg。
-# 不删除 com.haiyisoft。
-# 最后单独过滤框架。
+# 随机详细样本：
+# 第一行
+# at com.csg
+# at com.haiyisoft
+# Caused by
+# 其他非框架内容
+#
+# 但框架 at 会被过滤。
 # ============================================================
 
 def extract_detail(block):
-
     if not block:
         return None
 
@@ -518,10 +783,7 @@ def extract_detail(block):
     ):
         return None
 
-    # 处理日志中的字面量 \n \t
-    raw = normalize_log_escaped_newlines(
-        whole
-    )
+    raw = normalize_log_escaped_newlines(whole)
 
     lines = raw.splitlines()
 
@@ -545,11 +807,92 @@ def extract_detail(block):
 
 
 # ============================================================
-# 处理异常块
+# ★ 文件名解析
+#
+# 例如：
+#
+# gbc-workflow-engine-service_hyframework2026-08-22.0.log
+#
+# 提取：
+#
+# gbc-workflow-engine-service
+#
+# 如果没有 _hyframework，则尝试：
+# 去掉 .log 后再根据常见轮转格式处理。
+# ============================================================
+
+def parse_service_from_filename(filename):
+    if not filename:
+        return ""
+
+    name = os.path.basename(filename)
+
+    match = re.match(
+        r"^(.+?)_hyframework",
+        name,
+        flags=re.I
+    )
+
+    if match:
+        return match.group(1).strip()
+
+    # 兜底：没有 hyframework 时，尝试匹配
+    # gbc-xxx-service
+    match = re.match(
+        r"^(.*?gbc-[A-Za-z0-9-]+-service)",
+        name,
+        flags=re.I
+    )
+
+    if match:
+        return match.group(1).strip()
+
+    return ""
+
+
+# ============================================================
+# ★ 根据文件名匹配微服务
+#
+# 返回：
+# {
+#     app,
+#     module,
+#     service_name,
+#     service_en
+# }
+# ============================================================
+
+def match_service_info(filename):
+    service_en = parse_service_from_filename(filename)
+
+    if not service_en:
+        return {
+            "app": "未匹配",
+            "module": "未匹配",
+            "service_name": "未匹配",
+            "service_en": "",
+        }
+
+    item = SERVICE_MAPPING.get(
+        service_en.lower()
+    )
+
+    if item:
+        return dict(item)
+
+    return {
+        "app": "未匹配",
+        "module": "未匹配",
+        "service_name": "未匹配",
+        "service_en": service_en,
+    }
+
+
+# ============================================================
+# 处理单个异常块
 # ============================================================
 
 def process(block, path, data, stats):
-
     detail = extract_detail(block)
 
     if not detail:
@@ -557,13 +900,11 @@ def process(block, path, data, stats):
 
     stats["error_blocks"] += 1
 
-    # 归一化
     normalized = normalize_error(detail)
 
     if not normalized:
         return
 
-    # MD5 聚类
     fp = hashlib.md5(
         normalized.encode("utf-8")
     ).hexdigest()
@@ -571,7 +912,6 @@ def process(block, path, data, stats):
     item = data.get(fp)
 
     if item is None:
-
         first = TIME_RE.match(block[0])
 
         first_time = (
@@ -584,6 +924,7 @@ def process(block, path, data, stats):
             "count": 0,
             "category": classify(detail),
             "files": set(),
+            "services": set(),
             "normalized": normalized,
             "sample": None,
             "sample_seen": 0,
@@ -595,8 +936,21 @@ def process(block, path, data, stats):
 
     item["count"] += 1
 
-    item["files"].add(
-        os.path.basename(path)
+    filename = os.path.basename(path)
+
+    # 原始文件名保持不变
+    item["files"].add(filename)
+
+    # 根据原始文件名匹配微服务信息
+    service_info = match_service_info(filename)
+
+    item["services"].add(
+        (
+            service_info["app"],
+            service_info["module"],
+            service_info["service_name"],
+            service_info["service_en"],
+        )
     )
 
     m = TIME_RE.match(block[0])
@@ -604,7 +958,6 @@ def process(block, path, data, stats):
     if m:
         item["last_time"] = m.group(0)
 
-    # 随机样本
     item["sample_seen"] += 1
 
     if (
@@ -618,11 +971,10 @@ def process(block, path, data, stats):
 
 
 # ============================================================
-# 分析单个文件
+# 分析文件
 # ============================================================
 
 def analyze_file(path):
-
     data = {}
 
     stats = {
@@ -633,7 +985,6 @@ def analyze_file(path):
     }
 
     try:
-
         stats["bytes"] = os.path.getsize(path)
 
         with open(
@@ -651,7 +1002,6 @@ def analyze_file(path):
                 if TIME_RE.match(line):
 
                     if block:
-
                         process(
                             block,
                             path,
@@ -662,11 +1012,9 @@ def analyze_file(path):
                     block = [line]
 
                 else:
-
                     block.append(line)
 
             if block:
-
                 process(
                     block,
                     path,
@@ -675,7 +1023,6 @@ def analyze_file(path):
                 )
 
     except Exception as exc:
-
         stats["error"] = (
             f"{type(exc).__name__}: {exc}"
         )
@@ -688,7 +1035,6 @@ def analyze_file(path):
 # ============================================================
 
 def merge(results):
-
     merged = {}
 
     total = {
@@ -702,12 +1048,9 @@ def merge(results):
 
         total["files"] += stats["files"]
         total["bytes"] += stats["bytes"]
-        total["error_blocks"] += (
-            stats["error_blocks"]
-        )
+        total["error_blocks"] += stats["error_blocks"]
 
         if stats["error"]:
-
             total["errors"].append(
                 stats["error"]
             )
@@ -717,14 +1060,11 @@ def merge(results):
             dst = merged.get(fp)
 
             if dst is None:
-
                 merged[fp] = {
                     **src,
-                    "files": set(
-                        src["files"]
-                    ),
+                    "files": set(src["files"]),
+                    "services": set(src["services"]),
                 }
-
                 continue
 
             old_count = dst["count"]
@@ -734,6 +1074,10 @@ def merge(results):
 
             dst["files"].update(
                 src["files"]
+            )
+
+            dst["services"].update(
+                src["services"]
             )
 
             if (
@@ -780,7 +1124,6 @@ def merge(results):
 # ============================================================
 
 def format_size(size):
-
     value = float(size)
 
     for unit in (
@@ -790,7 +1133,6 @@ def format_size(size):
         "GB",
         "TB"
     ):
-
         if value < 1024 or unit == "TB":
             return f"{value:.2f} {unit}"
 
@@ -808,31 +1150,62 @@ def format_size(size):
 # Caused by
 # Caused by
 #
-# 鼠标悬停时显示完整摘要。
+# 鼠标悬停显示完整内容。
 # ============================================================
 
-def extract_insight(
-    normalized,
-    category=None
-):
-
+def extract_insight(normalized, category=None):
     if not normalized:
         return ""
 
     lines = normalized.splitlines()
-
     result = []
 
     for line in lines:
-
         line = line.strip()
 
-        if not line:
-            continue
-
-        result.append(line)
+        if line:
+            result.append(line)
 
     return "\n".join(result)
+
+
+# ============================================================
+# 服务信息格式化
+# ============================================================
+
+def get_service_values(item):
+    apps = set()
+    modules = set()
+    service_names = set()
+    service_ens = set()
+
+    for app, module, service_name, service_en in item.get(
+        "services",
+        set()
+    ):
+        if app:
+            apps.add(app)
+
+        if module:
+            modules.add(module)
+
+        if service_name:
+            service_names.add(service_name)
+
+        if service_en:
+            service_ens.add(service_en)
+
+    def join_values(values):
+        return "；".join(
+            sorted(values)
+        )
+
+    return (
+        join_values(apps) or "未匹配",
+        join_values(modules) or "未匹配",
+        join_values(service_names) or "未匹配",
+        join_values(service_ens) or "未匹配",
+    )
 
 
 # ============================================================
@@ -843,13 +1216,12 @@ def write_excel(
     output,
     base_name,
     rows,
-    category_stats
+    category_stats,
 ):
-
     wb = Workbook()
 
     # --------------------------------------------------------
-    # Sheet1
+    # Sheet1：错误分类汇总
     # --------------------------------------------------------
 
     ws1 = wb.active
@@ -866,7 +1238,6 @@ def write_excel(
         key=lambda x: x[1][0],
         reverse=True
     ):
-
         ws1.append([
             category,
             values[1],
@@ -874,13 +1245,12 @@ def write_excel(
         ])
 
     for col in range(1, 4):
-
         ws1.column_dimensions[
             get_column_letter(col)
         ].width = 22
 
     # --------------------------------------------------------
-    # Sheet2
+    # Sheet2：错误明细
     # --------------------------------------------------------
 
     ws2 = wb.create_sheet(
@@ -895,9 +1265,17 @@ def write_excel(
         "最后时间",
         "归一化错误",
         "随机详细样本",
+        "微应用英文",
+        "模块",
+        "微服务名称",
+        "微服务英文",
     ])
 
     for _, item in rows:
+
+        app, module, service_name, service_en = (
+            get_service_values(item)
+        )
 
         ws2.append([
             item["category"],
@@ -907,6 +1285,10 @@ def write_excel(
             item["last_time"],
             item["normalized"],
             item["sample"] or "",
+            app,
+            module,
+            service_name,
+            service_en,
         ])
 
     widths = {
@@ -917,24 +1299,22 @@ def write_excel(
         5: 22,
         6: 70,
         7: 100,
+        8: 22,
+        9: 28,
+        10: 32,
+        11: 40,
     }
 
     for col, width in widths.items():
-
         ws2.column_dimensions[
             get_column_letter(col)
         ].width = width
 
     for row in ws2.iter_rows(
         min_row=2,
-        max_col=7
+        max_col=11
     ):
-
-        for cell in (
-            row[5],
-            row[6]
-        ):
-
+        for cell in row:
             cell.alignment = (
                 cell.alignment.copy(
                     wrap_text=True,
@@ -965,9 +1345,8 @@ def build_html(
     toc_html,
     category_html,
     detail_html,
-    total_errors
+    total_errors,
 ):
-
     template = Template(
 r'''<!DOCTYPE html>
 <html lang="zh-CN">
@@ -989,11 +1368,7 @@ body {
 }
 
 .header {
-    background: linear-gradient(
-        135deg,
-        #1e3c72,
-        #2a5298
-    );
+    background: linear-gradient(135deg, #1e3c72, #2a5298);
     color: #fff;
     padding: 28px 20px;
     border-radius: 14px;
@@ -1085,48 +1460,6 @@ body {
     background: #f7f8fa;
 }
 
-.toc-category {
-    font-weight: 700;
-    font-size: 14px;
-    padding: 11px 12px !important;
-}
-
-.toc-category.db {
-    background: #fff1f1;
-    border-left: 4px solid #d9534f;
-    color: #b52b27;
-}
-
-.toc-category.iface {
-    background: #eef7ff;
-    border-left: 4px solid #3498db;
-    color: #2878ad;
-}
-
-.toc-category.jvm {
-    background: #fff7e8;
-    border-left: 4px solid #f0ad4e;
-    color: #b87300;
-}
-
-.toc-category.biz {
-    background: #eefaf1;
-    border-left: 4px solid #42a85f;
-    color: #34864a;
-}
-
-.toc-category.other {
-    background: #f5f6f8;
-    border-left: 4px solid #999;
-    color: #555;
-}
-
-.toc-category-count {
-    font-size: 12px;
-    font-weight: 400;
-    opacity: .75;
-}
-
 .toc-link {
     display: inline-block;
     padding: 3px 10px;
@@ -1174,6 +1507,18 @@ body {
     color: #555;
 }
 
+.service-box {
+    margin-top: 12px;
+    padding: 12px 14px;
+    background: #f5f8fc;
+    border-left: 4px solid #4b78a8;
+    border-radius: 5px;
+}
+
+.service-row {
+    margin: 4px 0;
+}
+
 pre {
     margin: 8px 0 0;
     padding: 12px;
@@ -1183,18 +1528,8 @@ pre {
     white-space: pre-wrap;
     word-break: break-word;
     tab-size: 4;
-    font-family: Consolas,
-        "Microsoft YaHei",
-        monospace;
+    font-family: Consolas, "Microsoft YaHei", monospace;
     line-height: 1.55;
-}
-
-.footer {
-    margin-top: 40px;
-    padding: 18px;
-    text-align: center;
-    color: #888;
-    border-top: 1px solid #ddd;
 }
 
 .category-table {
@@ -1210,6 +1545,14 @@ pre {
     padding: 9px;
 }
 
+.footer {
+    margin-top: 40px;
+    padding: 18px;
+    text-align: center;
+    color: #888;
+    border-top: 1px solid #ddd;
+}
+
 </style>
 </head>
 
@@ -1217,9 +1560,7 @@ pre {
 
 <div class="header">
 
-<h1>
-🔍 资源管控中心 · 应用服务日志分析
-</h1>
+<h1>🔍 资源管控中心 · 应用服务日志分析</h1>
 
 <div class="subtitle">
 📊 SpringBoot 错误聚类分析报告
@@ -1230,26 +1571,12 @@ pre {
 </div>
 
 <div class="summary">
-
-<span>
-日志文件
-<b>$file_count</b>
-</span>
-
-<span>
-错误类型
-<b>$error_type_count</b>
-</span>
-
-<span>
-错误总次数
-<b>$total_errors</b>
-</span>
-
+<span>日志文件 <b>$file_count</b></span>
+<span>错误类型 <b>$error_type_count</b></span>
+<span>错误总次数 <b>$total_errors</b></span>
 </div>
 
 </div>
-
 
 <div class="cards">
 
@@ -1280,13 +1607,9 @@ pre {
 
 </div>
 
-
 $toc_html
 
-
-<h2>
-📊 错误分类统计
-</h2>
+<h2>📊 错误分类统计</h2>
 
 <table class="category-table">
 
@@ -1300,10 +1623,7 @@ $category_html
 
 </table>
 
-
-<h2>
-📋 错误明细
-</h2>
+<h2>📋 错误明细</h2>
 
 <p>
 点击目录中的短链接，只定位到对应错误明细。
@@ -1312,55 +1632,40 @@ $category_html
 
 $detail_html
 
-
 <div class="footer">
 ✍️ 作者：SunZH
 </div>
-
 
 <script>
 
 (function() {
 
-    const STORAGE_KEY =
-        "error_marker_state";
+    const STORAGE_KEY = "error_marker_state";
 
     let visited = new Set();
 
     try {
-
         const saved =
-            localStorage.getItem(
-                STORAGE_KEY
-            );
+            localStorage.getItem(STORAGE_KEY);
 
         if (saved) {
             visited =
-                new Set(
-                    JSON.parse(saved)
-                );
+                new Set(JSON.parse(saved));
         }
-
     } catch (e) {
     }
 
-
     function saveState() {
-
         try {
-
             localStorage.setItem(
                 STORAGE_KEY,
                 JSON.stringify(
                     Array.from(visited)
                 )
             );
-
         } catch (e) {
         }
-
     }
-
 
     function updateLinks() {
 
@@ -1369,60 +1674,40 @@ $detail_html
             .forEach(function(link) {
 
                 const fp =
-                    link.getAttribute(
-                        "data-fp"
-                    );
+                    link.getAttribute("data-fp");
 
                 if (visited.has(fp)) {
-
-                    link.classList.add(
-                        "visited"
-                    );
-
+                    link.classList.add("visited");
                 } else {
-
-                    link.classList.remove(
-                        "visited"
-                    );
-
+                    link.classList.remove("visited");
                 }
 
             });
 
     }
 
-
     document.addEventListener(
         "click",
         function(e) {
 
             const link =
-                e.target.closest(
-                    ".toc-link"
-                );
+                e.target.closest(".toc-link");
 
             if (!link) {
                 return;
             }
 
             const fp =
-                link.getAttribute(
-                    "data-fp"
-                );
+                link.getAttribute("data-fp");
 
             if (fp) {
-
                 visited.add(fp);
-
                 saveState();
-
                 updateLinks();
-
             }
 
         }
     );
-
 
     updateLinks();
 
@@ -1437,13 +1722,9 @@ $detail_html
 
     return template.substitute(
         now_str=esc(now_str),
-        file_count=str(
-            stats["files"]
-        ),
+        file_count=str(stats["files"]),
         file_size=esc(
-            format_size(
-                stats["bytes"]
-            )
+            format_size(stats["bytes"])
         ),
         error_blocks=str(
             stats["error_blocks"]
@@ -1469,9 +1750,8 @@ def write_html(
     base_name,
     data,
     stats,
-    category_stats
+    category_stats,
 ):
-
     rows = sorted(
         data.items(),
         key=lambda x: x[1]["count"],
@@ -1481,29 +1761,21 @@ def write_html(
     groups = defaultdict(list)
 
     for fp, item in rows:
-
         groups[
             item["category"]
         ].append(
             (fp, item)
         )
 
-
     # ========================================================
-    # ★ 目录
+    # 目录
     #
     # 只有两列：
+    # 1. 超链接
+    # 2. 摘要
     #
-    #   定位
-    #   摘要
-    #
-    # 排序：
-    #
-    #   第一层：错误分类
-    #   第二层：摘要
-    #
-    # 分类作为分组标题，
-    # 不增加第三列。
+    # 摘要 = 归一化内容
+    # 即第一行 + 所有 Caused by
     # ========================================================
 
     toc = []
@@ -1527,132 +1799,19 @@ def write_html(
         '</tr>'
     )
 
+    for category, items in groups.items():
 
-    category_order = {
-        "数据库错误": 1,
-        "接口错误": 2,
-        "JVM/应用错误": 3,
-        "业务异常": 4,
-    }
-
-
-    category_css = {
-        "数据库错误": "db",
-        "接口错误": "iface",
-        "JVM/应用错误": "jvm",
-        "业务异常": "biz",
-    }
-
-
-    # --------------------------------------------------------
-    # 分类排序
-    # --------------------------------------------------------
-
-    sorted_groups = sorted(
-        groups.items(),
-        key=lambda x: (
-            category_order.get(
-                x[0],
-                99
-            ),
-            x[0]
-        )
-    )
-
-
-    for category, items in sorted_groups:
-
-        # ----------------------------------------------------
-        # ★ 分类内部按照摘要排序
-        #
-        # 摘要就是：
-        # 第一行 + Caused by
-        # ----------------------------------------------------
-
-        sorted_items = sorted(
-            items,
-            key=lambda x: (
-                extract_insight(
-                    x[1]["normalized"],
-                    x[1]["category"]
-                ).lower(),
-                -x[1]["count"],
-                x[0]
-            )
-        )
-
-
-        css_class = category_css.get(
-            category,
-            "other"
-        )
-
-
-        # ----------------------------------------------------
-        # 分类标题
-        # ----------------------------------------------------
-
-        toc.append(
-            '<tr>'
-            '<td colspan="2" '
-            'class="toc-category '
-            + css_class
-            + '">'
-            '🔹 '
-            + esc(category)
-            + ' '
-            '<span class="toc-category-count">'
-            + str(len(sorted_items))
-            + ' 个错误类型'
-            + '</span>'
-            '</td>'
-            '</tr>'
-        )
-
-
-        # ----------------------------------------------------
-        # 分类下面的错误
-        # ----------------------------------------------------
-
-        for fp, item in sorted_items:
+        for fp, item in items:
 
             summary = extract_insight(
                 item["normalized"],
                 item["category"]
             )
 
-            if not summary:
-                summary = "未提取到摘要"
-
-
-            # 短链接
             link_text = (
                 "错误-"
                 + fp[:8]
             )
-
-
-            # ------------------------------------------------
-            # 表格显示时：
-            #
-            # 换行转换成视觉分隔符，
-            # 防止目录被撑得很高。
-            #
-            # title 中仍然保留完整换行。
-            # ------------------------------------------------
-
-            display_summary = (
-                summary
-                .replace(
-                    "\r\n",
-                    "  |  "
-                )
-                .replace(
-                    "\n",
-                    "  |  "
-                )
-            )
-
 
             toc.append(
                 '<tr>'
@@ -1663,6 +1822,9 @@ def write_html(
                 + '" '
                 'data-fp="'
                 + esc(fp)
+                + '" '
+                'title="'
+                + esc(summary)
                 + '">'
                 + esc(link_text)
                 + '</a>'
@@ -1671,11 +1833,10 @@ def write_html(
                 'title="'
                 + esc(summary)
                 + '">'
-                + esc(display_summary)
+                + esc(summary)
                 + '</td>'
                 '</tr>'
             )
-
 
     toc.append(
         "</table>"
@@ -1686,7 +1847,6 @@ def write_html(
     )
 
     toc_html = "".join(toc)
-
 
     # ========================================================
     # 分类统计
@@ -1699,7 +1859,6 @@ def write_html(
         key=lambda x: x[1][0],
         reverse=True
     ):
-
         category_html.append(
             "<tr>"
             "<td>"
@@ -1718,16 +1877,17 @@ def write_html(
         category_html
     )
 
-
     # ========================================================
     # 错误明细
     #
-    # 不显示归一化。
-    # 只显示随机详细样本。
+    # 不再显示归一化。
+    # 这里只展示：
+    # 原始文件名
+    # 服务匹配信息
+    # 随机详细样本
     # ========================================================
 
     detail = []
-
 
     for category, items in groups.items():
 
@@ -1736,7 +1896,6 @@ def write_html(
             + esc(category)
             + '</h2>'
         )
-
 
         for fp, item in items:
 
@@ -1747,23 +1906,18 @@ def write_html(
                 + '">'
             )
 
-
             detail.append(
                 '<div class="error-title">'
                 '错误详情'
                 '</div>'
             )
 
-
             detail.append(
                 '<div class="meta">'
                 '<b>分类：</b>'
-                + esc(
-                    item["category"]
-                )
+                + esc(item["category"])
                 + '</div>'
             )
-
 
             detail.append(
                 '<div class="meta">'
@@ -1772,43 +1926,70 @@ def write_html(
                 + '</div>'
             )
 
+            # ------------------------------------------------
+            # 原始文件名
+            # ------------------------------------------------
 
             detail.append(
                 '<div class="meta">'
                 '<b>文件：</b>'
                 + esc(
                     ", ".join(
-                        sorted(
-                            item["files"]
-                        )
+                        sorted(item["files"])
                     )
                 )
                 + '</div>'
             )
 
-
             detail.append(
                 '<div class="meta">'
                 '<b>首次：</b>'
-                + esc(
-                    item["first_time"]
-                )
+                + esc(item["first_time"])
                 + '</div>'
             )
-
 
             detail.append(
                 '<div class="meta">'
                 '<b>最后：</b>'
-                + esc(
-                    item["last_time"]
-                )
+                + esc(item["last_time"])
                 + '</div>'
             )
 
+            # ------------------------------------------------
+            # 服务匹配信息
+            # ------------------------------------------------
+
+            app, module, service_name, service_en = (
+                get_service_values(item)
+            )
+
+            detail.append(
+                '<div class="service-box">'
+                '<div class="service-row">'
+                '<b>微应用英文：</b>'
+                + esc(app)
+                + '</div>'
+                '<div class="service-row">'
+                '<b>模块：</b>'
+                + esc(module)
+                + '</div>'
+                '<div class="service-row">'
+                '<b>微服务名称：</b>'
+                + esc(service_name)
+                + '</div>'
+                '<div class="service-row">'
+                '<b>微服务英文：</b>'
+                + esc(service_en)
+                + '</div>'
+                '</div>'
+            )
 
             # ------------------------------------------------
             # 随机详细样本
+            #
+            # 注意：
+            # 这里保持原来的详细内容逻辑，
+            # 不替换成归一化内容。
             # ------------------------------------------------
 
             detail.append(
@@ -1822,34 +2003,28 @@ def write_html(
                 '</div>'
             )
 
-
             detail.append(
                 '<div style="margin-top:12px">'
-                '<a href="#toc">'
-                '⬆ 返回目录'
-                '</a>'
+                '<a href="#toc">⬆ 返回目录</a>'
                 '</div>'
             )
-
 
             detail.append(
                 '</section>'
             )
 
-
-    detail_html = "".join(detail)
-
+    detail_html = "".join(
+        detail
+    )
 
     now_str = datetime.now().strftime(
         "%Y-%m-%d %H:%M:%S"
     )
 
-
     total_errors = sum(
         item["count"]
         for item in data.values()
     )
-
 
     return build_html(
         now_str=now_str,
@@ -1871,14 +2046,12 @@ def write_reports(
     data,
     stats,
     prefix,
-    date_str
+    date_str,
 ):
-
     os.makedirs(
         output,
         exist_ok=True
     )
-
 
     rows = sorted(
         data.items(),
@@ -1886,11 +2059,9 @@ def write_reports(
         reverse=True
     )
 
-
     category_stats = defaultdict(
         lambda: [0, 0]
     )
-
 
     for _, item in rows:
 
@@ -1902,20 +2073,17 @@ def write_reports(
             item["category"]
         ][1] += 1
 
-
     base_name = (
         f"{prefix}_{date_str}_错误聚类分析报告"
     )
-
 
     # Excel
     excel_file = write_excel(
         output,
         base_name,
         rows,
-        category_stats
+        category_stats,
     )
-
 
     # HTML
     html_content = write_html(
@@ -1923,32 +2091,24 @@ def write_reports(
         base_name,
         data,
         stats,
-        category_stats
+        category_stats,
     )
-
 
     html_file = os.path.join(
         output,
         f"{base_name}.html"
     )
 
-
     with open(
         html_file,
         "w",
         encoding="utf-8"
     ) as f:
-
         f.write(html_content)
 
-
     return (
-        os.path.abspath(
-            excel_file
-        ),
-        os.path.abspath(
-            html_file
-        ),
+        os.path.abspath(excel_file),
+        os.path.abspath(html_file),
     )
 
 
@@ -1958,52 +2118,31 @@ def write_reports(
 
 def collect_files(
     file_path,
-    dir_path
+    dir_path,
 ):
-
-    # --------------------------------------------------------
-    # 单文件
-    # --------------------------------------------------------
-
     if file_path:
 
-        if not os.path.isfile(
-            file_path
-        ):
+        if not os.path.isfile(file_path):
             raise FileNotFoundError(
                 file_path
             )
 
-        if os.path.getsize(
-            file_path
-        ) == 0:
+        if os.path.getsize(file_path) == 0:
             return []
 
         return [
-            os.path.abspath(
-                file_path
-            )
+            os.path.abspath(file_path)
         ]
-
-
-    # --------------------------------------------------------
-    # 目录
-    # --------------------------------------------------------
 
     if (
         not dir_path
-        or not os.path.isdir(
-            dir_path
-        )
+        or not os.path.isdir(dir_path)
     ):
-
         raise NotADirectoryError(
             dir_path or ""
         )
 
-
     files = []
-
 
     for root, _, names in os.walk(
         dir_path
@@ -2016,12 +2155,10 @@ def collect_files(
             ):
                 continue
 
-
             path = os.path.join(
                 root,
                 name
             )
-
 
             try:
 
@@ -2029,17 +2166,12 @@ def collect_files(
                     os.path.isfile(path)
                     and os.path.getsize(path) > 0
                 ):
-
                     files.append(
-                        os.path.abspath(
-                            path
-                        )
+                        os.path.abspath(path)
                     )
 
             except OSError:
-
                 pass
-
 
     return sorted(files)
 
@@ -2051,18 +2183,12 @@ def collect_files(
 def main():
 
     parser = argparse.ArgumentParser(
-        description=
-        "SpringBoot日志分析 V4"
+        description="SpringBoot日志分析 V5"
     )
 
-
-    group = (
-        parser
-        .add_mutually_exclusive_group(
-            required=True
-        )
+    group = parser.add_mutually_exclusive_group(
+        required=True
     )
-
 
     group.add_argument(
         "-f",
@@ -2070,13 +2196,11 @@ def main():
         help="分析单个日志文件"
     )
 
-
     group.add_argument(
         "-d",
         "--dir",
         help="分析日志目录，递归扫描 *.log"
     )
-
 
     parser.add_argument(
         "-w",
@@ -2086,7 +2210,6 @@ def main():
         help="并行线程数，默认8"
     )
 
-
     parser.add_argument(
         "-o",
         "--output",
@@ -2094,31 +2217,18 @@ def main():
         help="输出目录，默认report"
     )
 
-
     parser.add_argument(
         "--prefix",
         default="zygkzx_ythwfw_log",
         help="输出文件名前缀"
     )
 
-
     args = parser.parse_args()
 
-
-    # --------------------------------------------------------
-    # 参数检查
-    # --------------------------------------------------------
-
     if args.workers < 1:
-
         parser.error(
             "-w 必须大于等于1"
         )
-
-
-    # --------------------------------------------------------
-    # 收集文件
-    # --------------------------------------------------------
 
     try:
 
@@ -2135,7 +2245,6 @@ def main():
 
         return 2
 
-
     if not files:
 
         print(
@@ -2143,7 +2252,6 @@ def main():
         )
 
         return 0
-
 
     print(
         f"发现日志文件：{len(files)}"
@@ -2153,20 +2261,12 @@ def main():
         f"并行线程数：{args.workers}"
     )
 
-
-    # --------------------------------------------------------
-    # 分析
-    # --------------------------------------------------------
-
     results = []
-
 
     if len(files) == 1:
 
         results.append(
-            analyze_file(
-                files[0]
-            )
+            analyze_file(files[0])
         )
 
     else:
@@ -2186,7 +2286,6 @@ def main():
                 for path in files
             }
 
-
             for future in as_completed(
                 future_map
             ):
@@ -2205,49 +2304,26 @@ def main():
                         f" -> {exc}"
                     )
 
-
-    # --------------------------------------------------------
-    # 合并
-    # --------------------------------------------------------
-
     data, stats = merge(
         results
     )
-
-
-    # --------------------------------------------------------
-    # 日期
-    # --------------------------------------------------------
 
     date_str = datetime.now().strftime(
         "%Y-%m-%d"
     )
 
-
-    # --------------------------------------------------------
-    # 输出
-    # --------------------------------------------------------
-
-    excel_file, html_file = (
-        write_reports(
-            args.output,
-            data,
-            stats,
-            args.prefix,
-            date_str
-        )
+    excel_file, html_file = write_reports(
+        args.output,
+        data,
+        stats,
+        args.prefix,
+        date_str
     )
-
-
-    # --------------------------------------------------------
-    # 统计
-    # --------------------------------------------------------
 
     total_errors = sum(
         item["count"]
         for item in data.values()
     )
-
 
     print("=" * 60)
 
@@ -2291,7 +2367,6 @@ def main():
         f"{html_file}"
     )
 
-
     if stats["errors"]:
 
         print(
@@ -2304,7 +2379,6 @@ def main():
                 f"  {error}"
             )
 
-
     print("=" * 60)
 
     return 0
@@ -2315,7 +2389,6 @@ def main():
 # ============================================================
 
 if __name__ == "__main__":
-
     raise SystemExit(
         main()
     )
